@@ -1,12 +1,14 @@
 """Synthetic HTTP checkout and signed notifications. No provider or mail calls."""
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
 
 from sqlalchemy import func, select
 
 from app.models import Entitlement, Order
+from app.services.controlled_buyer import CONTROLLED_PURCHASE_KEY
 from app.services.ecpay_stage import (
     PRODUCTION_CALLBACK, PRODUCTION_CHECKOUT_URL, STAGE_CALLBACK,
     check_mac_value, get_payment_config,
@@ -15,6 +17,7 @@ import test_ecpay_http_chain as http_fixture
 
 PROD_ENV = {
     "ECPAY_PAYMENT_ENV": "production",
+    "ENSOUND_PRODUCTION_CONTROLLED_BUYER_ENABLED": "0",
     "ECPAY_PRODUCTION_CHECKOUT_ENABLED": "1",
     "ECPAY_PRODUCTION_MERCHANT_ID": "9876543210",
     "ECPAY_PRODUCTION_HASH_KEY": "SyntheticKey1234",
@@ -23,6 +26,20 @@ PROD_ENV = {
     "ENSOUND_PRODUCTION_FRONTEND_URL": "https://buyer.example.test/",
     "EMAIL_VERIFY_BASE_URL": "https://payment.example.test",
 }
+
+
+CONTROLLED_KEY = "0123456789abcdef" * 4
+
+
+def controlled_environment(email):
+    return {
+        "ENSOUND_PRODUCTION_CONTROLLED_BUYER_ENABLED": "1",
+        "ENSOUND_PRODUCTION_CONTROLLED_BUYER_EMAIL": email,
+        "ENSOUND_PRODUCTION_CONTROLLED_BUYER_KEY": CONTROLLED_KEY,
+        "ENSOUND_PRODUCTION_CONTROLLED_BUYER_EXPIRES_AT": (
+            datetime.now(timezone.utc) + timedelta(minutes=20)
+        ).isoformat(),
+    }
 
 
 class ProductionPaymentTests(unittest.TestCase):
@@ -129,3 +146,80 @@ class ProductionPaymentTests(unittest.TestCase):
         with patch.dict(os.environ, {"EMAIL_VERIFY_BASE_URL": "https://wrong.example.test"}):
             with self.assertRaises(EmailDeliveryError):
                 get_email_config()
+
+
+    def test_controlled_configuration_and_authorization(self):
+        from fastapi.testclient import TestClient
+
+        config = controlled_environment(self.fixture.email)
+        payload = {"email": self.fixture.email, "idempotency_key": str(CONTROLLED_PURCHASE_KEY)}
+        headers = {"Authorization": "Bearer " + CONTROLLED_KEY}
+        prefix = "ENSOUND_PRODUCTION_CONTROLLED_BUYER_"
+        with patch.dict(os.environ, config):
+            for override in (
+                {"ECPAY_PRODUCTION_CHECKOUT_ENABLED": "0"},
+                {prefix + "ENABLED": ""},
+                {prefix + "KEY": ""},
+                {prefix + "KEY": "short"},
+                {prefix + "EMAIL": ""},
+                {prefix + "EMAIL": "not-an-email"},
+                {prefix + "EXPIRES_AT": ""},
+                {prefix + "EXPIRES_AT": "invalid"},
+                {prefix + "EXPIRES_AT": "2026-11-29T10:00:00"},
+                {prefix + "EXPIRES_AT": "2000-01-01T00:00:00+00:00"},
+                {prefix + "EXPIRES_AT": "2099-01-01T00:00:00+00:00"},
+            ):
+                with self.subTest(override=override), patch.dict(os.environ, override):
+                    self.assertEqual(self.client.post("/orders", json=payload, headers=headers).status_code, 503)
+            for attempted_payload, attempted_headers in (
+                (payload, {}),
+                (payload, {"Authorization": "Bearer wrong", "Origin": "https://buyer.example.test",
+                           "Referer": "https://buyer.example.test/"}),
+                (payload | {"email": "other@example.com"}, headers),
+                (payload | {"idempotency_key": str(uuid4())}, headers),
+            ):
+                with self.subTest(payload=attempted_payload):
+                    denied = self.client.post("/orders", json=attempted_payload, headers=attempted_headers)
+                    self.assertEqual(denied.status_code, 403)
+                    self.assertNotIn(CONTROLLED_KEY, denied.text)
+            created = self.client.post("/orders", json=payload, headers=headers)
+            self.assertEqual(created.status_code, 201)
+            self.assertNotIn(CONTROLLED_KEY, created.text)
+            endpoint = f"/orders/{created.json()['order_id']}/checkout"
+            self.assertNotIn(CONTROLLED_KEY, self.fixture.delivery.call_args.args[0]["text"])
+            self.assertEqual(self.client.post("/orders/verify-email", json={"token": self.fixture.delivered_token()}).status_code, 200)
+            with TestClient(self.client.app) as second_browser:
+                self.assertEqual(second_browser.post(endpoint, json={}).status_code, 403)
+                self.assertEqual(second_browser.post("/orders", json=payload, headers=headers).json(), created.json())
+                form = second_browser.post(endpoint, json={}, headers=headers)
+            self.assertEqual(form.status_code, 200)
+            self.assertNotIn(CONTROLLED_KEY, form.text)
+            self.assertEqual(self.client.post(endpoint, json={}, headers=headers).json(), form.json())
+            with patch.dict(os.environ, {prefix + "EXPIRES_AT": "2000-01-01T00:00:00+00:00"}):
+                self.assertEqual(self.client.post(endpoint, json={}, headers=headers).status_code, 503)
+                with patch.dict(os.environ, {"ECPAY_PRODUCTION_CHECKOUT_ENABLED": "0"}):
+                    self.assertEqual(self.callback(form.json()["fields"]).text, "1|OK")
+            self.assertEqual(self.callback(form.json()["fields"]).text, "1|OK")
+            self.fixture.delivery.assert_called_once()
+        self.assertEqual(self.client.post(endpoint, json={}).status_code, 409)
+        self.assertEqual(self.client.post("/orders", json=payload).status_code, 403)
+        with self.fixture.factory() as session:
+            self.assertEqual(session.scalar(select(func.count()).select_from(Entitlement)), 1)
+
+    def test_expired_controlled_order_does_not_release_slot(self):
+        from app.services.email_delivery import EmailDeliveryError
+
+        payload = {"email": self.fixture.email, "idempotency_key": str(CONTROLLED_PURCHASE_KEY)}
+        headers = {"Authorization": "Bearer " + CONTROLLED_KEY}
+        with patch.dict(os.environ, controlled_environment(self.fixture.email)):
+            self.fixture.delivery.side_effect = EmailDeliveryError("synthetic send failure")
+            self.assertEqual(self.client.post("/orders", json=payload, headers=headers).status_code, 503)
+            with self.fixture.factory.begin() as session:
+                order = session.scalar(select(Order))
+                order.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+                order.created_at = order.expires_at - timedelta(hours=2)
+                order_id = order.id
+            self.assertEqual(self.client.post("/orders", json=payload, headers=headers).json()["order_id"], str(order_id))
+            self.assertEqual(self.client.post("/orders", json=payload | {"idempotency_key": str(uuid4())}, headers=headers).status_code, 403)
+            self.assertEqual(self.client.post(f"/orders/{order_id}/checkout", json={}, headers=headers).status_code, 409)
+            self.fixture.delivery.assert_called_once()

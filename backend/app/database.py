@@ -53,7 +53,7 @@ def get_database_url() -> str:
 def get_engine() -> Engine:
     return create_engine(
         get_database_url(), pool_pre_ping=True, hide_parameters=True,
-        connect_args={"connect_timeout": 3}
+        connect_args={"connect_timeout": 15 if os.environ.get("ECPAY_PAYMENT_ENV") == "production" else 3}
     )
 
 

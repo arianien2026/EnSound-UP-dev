@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, Header, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -9,7 +10,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.database import get_session_factory
 from app.dev_e2e import require_scoped_email
 from app.models import Order
+from app.services.controlled_buyer import authorize_purchase, require_purchase_scope
 from app.services.ecpay_stage import (
+    PRODUCTION_ENVIRONMENT,
     STAGE_ENVIRONMENT,
     checkout_enabled,
     checkout_fields,
@@ -33,7 +36,8 @@ class CheckoutResponse(BaseModel):
 
 @router.post("/orders/{order_id}/checkout", response_model=CheckoutResponse)
 def create_stage_checkout(
-    order_id: UUID, request: CheckoutRequest | None = Body(default=None)
+    order_id: UUID, request: CheckoutRequest | None = Body(default=None),
+    authorization: Annotated[str | None, Header()] = None
 ) -> CheckoutResponse:
     # An optional empty body allows callers to send just the order ID while
     # rejecting attempted price, product, credential, or URL overrides.
@@ -41,6 +45,7 @@ def create_stage_checkout(
         config = get_payment_config()
         if not checkout_enabled(config.environment):
             raise HTTPException(status_code=503, detail="Checkout unavailable")
+        authorized_email = authorize_purchase(config.environment, authorization)
     except ValueError:
         raise HTTPException(status_code=503, detail="Checkout unavailable") from None
 
@@ -55,6 +60,8 @@ def create_stage_checkout(
                         or (order.payment_environment or STAGE_ENVIRONMENT) != config.environment
                         or order.checkout_merchant_id not in (None, config.merchant_id)):
                     raise HTTPException(status_code=409, detail="Order is not eligible for checkout")
+                if config.environment == PRODUCTION_ENVIRONMENT:
+                    require_purchase_scope(authorized_email, order.entitlement_email, order.purchase_key)
                 require_scoped_email(order.entitlement_email)
                 trade_no = order.provider_order_id or merchant_trade_no(order)
                 if order.checkout_started_at is None:

@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, UUID4, field_validator
 from sqlalchemy import select
@@ -14,6 +15,7 @@ from app.services.email_claim import _count_request, _rate_key, get_rate_limit_k
 from app.dev_frontend import payment_frontend_url
 from html import escape
 from app.models import Order
+from app.services.controlled_buyer import authorize_purchase, require_purchase_scope
 from app.services.email_delivery import (
     EmailDeliveryError,
     get_email_config,
@@ -74,13 +76,17 @@ def _order_replay(session, request: CreateOrderRequest, environment: str) -> Cre
 
 
 @router.post("/orders", response_model=CreateOrderResponse, status_code=201)
-def create_order(request: CreateOrderRequest) -> CreateOrderResponse:
+def create_order(
+    request: CreateOrderRequest, authorization: Annotated[str | None, Header()] = None
+) -> CreateOrderResponse:
     require_scoped_email(str(request.email))
     try:
         environment = payment_environment()
         if not checkout_enabled(environment):
             raise HTTPException(status_code=503, detail="Checkout unavailable")
         if environment == PRODUCTION_ENVIRONMENT:
+            authorized_email = authorize_purchase(environment, authorization)
+            require_purchase_scope(authorized_email, str(request.email), request.idempotency_key)
             if request.idempotency_key is None:
                 raise HTTPException(status_code=422, detail="Purchase attempt key required")
             get_payment_config()

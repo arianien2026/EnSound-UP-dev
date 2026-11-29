@@ -581,7 +581,8 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
         from app.services.ecpay_stage import get_payment_config
         from app.services.refund_reconcile import RefundEvidence
         from scripts import reconcile_refund
-        from test_production_payment_candidate import PROD_ENV
+        from test_production_payment_candidate import CONTROLLED_KEY, PROD_ENV, controlled_environment
+        from app.services.controlled_buyer import CONTROLLED_PURCHASE_KEY
 
         def concurrent(action, n=8):
             start = Barrier(n)
@@ -593,7 +594,7 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
                 return [f.result(timeout=25) for f in futures]
 
         with contextlib.ExitStack() as stack:
-            stack.enter_context(patch.dict(os.environ, PROD_ENV, clear=True))
+            stack.enter_context(patch.dict(os.environ, PROD_ENV | controlled_environment("launch-pg@example.com"), clear=True))
             for module in ("app.api.orders", "app.api.checkout", "app.api.ecpay_return",
                            "app.services.entitlement_grant", "scripts.reconcile_refund"):
                 stack.enter_context(patch(module + ".get_session_factory", return_value=self.factory))
@@ -602,20 +603,53 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
             stack.enter_context(patch("scripts.reconcile_refund.get_database_url",
                                       return_value=self.engine.url.render_as_string(hide_password=False)))
 
-            request = CreateOrderRequest(email="launch-pg@example.com", idempotency_key=uuid4())
-            attempts = concurrent(lambda: create_order(request))
+            request = CreateOrderRequest(email="launch-pg@example.com", idempotency_key=CONTROLLED_PURCHASE_KEY)
+            auth = "Bearer " + CONTROLLED_KEY
+            attempts = concurrent(lambda: create_order(request, auth))
             order_id = attempts[0].order_id
             self.assertEqual({item.order_id for item in attempts}, {order_id})
-            self.assertEqual(create_order(request).order_id, order_id)
+            # A second interpreter reopens the fixture and has no in-memory state.
+            import subprocess
+            import sys
+            verify_restart = """
+import os
+import sys
+from unittest.mock import patch
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from app.api.orders import CreateOrderRequest, create_order
+
+engine = create_engine(os.environ["ENSOUND_3A_ISOLATED_POSTGRES_URL"])
+try:
+    with patch("app.api.orders.get_session_factory", return_value=sessionmaker(bind=engine)), \
+         patch("app.api.orders.get_email_config"), \
+         patch("app.api.orders.send_verification_email") as send:
+        result = create_order(CreateOrderRequest.model_validate_json(sys.argv[1]), sys.argv[2])
+        send.assert_not_called()
+        print(result.order_id)
+finally:
+    engine.dispose()
+"""
+            child = subprocess.run(
+                [sys.executable, "-c", verify_restart, request.model_dump_json(), auth],
+                env={**os.environ, "ENSOUND_3A_ISOLATED_POSTGRES_URL":
+                     self.engine.url.render_as_string(hide_password=False)},
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(child.returncode, 0, child.stderr)
+            self.assertEqual(child.stdout.strip(), str(order_id))
+            with self.assertRaises(HTTPException) as second_order:
+                create_order(request.model_copy(update={"idempotency_key": uuid4()}), auth)
+            self.assertEqual(second_order.exception.status_code, 403)
             delivery.assert_called_once()
             with self.assertRaises(HTTPException) as conflict:
-                create_order(request.model_copy(update={"email": "other@example.com"}))
-            self.assertEqual(conflict.exception.status_code, 409)
+                create_order(request.model_copy(update={"email": "other@example.com"}), auth)
+            self.assertEqual(conflict.exception.status_code, 403)
             with self.factory() as session:
                 self.assertEqual(session.scalar(select(func.count()).select_from(Order).where(
                     Order.purchase_key == request.idempotency_key)), 1)
             verify_email(VerifyEmailRequest(token=delivery.call_args.args[1]))
-            forms = concurrent(lambda: create_stage_checkout(order_id))
+            forms = concurrent(lambda: create_stage_checkout(order_id, authorization=auth))
             self.assertTrue(all(form == forms[0] for form in forms))
             self.assertEqual(forms[0].fields["MerchantTradeNo"][:2], "EP")
 
@@ -635,7 +669,11 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
                 req = Request({"type": "http", "method": "POST",
                                "headers": [(b"content-type", b"application/x-www-form-urlencoded")]}, receive)
                 return asyncio.run(receive_ecpay_production_result(req)).body
-            self.assertEqual(concurrent(confirm_payment), [b"1|OK"] * 8)
+            with patch.dict(os.environ, {
+                "ECPAY_PRODUCTION_CHECKOUT_ENABLED": "0",
+                "ENSOUND_PRODUCTION_CONTROLLED_BUYER_EXPIRES_AT": "2000-01-01T00:00:00+00:00",
+            }):
+                self.assertEqual(concurrent(confirm_payment), [b"1|OK"] * 8)
             with self.factory.begin() as session:
                 order = session.get(Order, order_id)
                 self.assertEqual((order.status, order.payment_environment), ("paid", config.environment))

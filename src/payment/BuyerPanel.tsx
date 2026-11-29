@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { BuyerClient, STAGE, PRODUCTION, type PaymentMode } from './BuyerClient.js'
 export const messages: Record<string, [string, string]> = {
   free: ['目前使用免費版。已購買者可要求啟用信。', 'Free access. Already purchased? Request an access email.'],
+  device_missing: ['此瀏覽器沒有可驗證的裝置憑證。已付款者可用原購買信箱要求啟用信。', 'No device credential was found in this browser. Already paid? Request an access email using your purchase email.'],
   checking: ['正在驗證使用權，暫以免費版使用。', 'Checking access; Free remains available.'],
   verify_email: ['請開啟驗證信，再返回此頁確認 Email。', 'Open your verification email, then check again here.'],
   ready_checkout: ['Email 已驗證，可前往綠界測試結帳。', 'Email verified. ECPay Stage checkout is available.'],
@@ -30,9 +31,10 @@ export function submitCheckout(data: { checkout_url: string; fields: Record<stri
 }
 export function BuyerPanel({ client }: { client: BuyerClient }) {
   const [state, setState] = useState(client.state)
+  const [checkoutError, setCheckoutError] = useState(false)
   const [email, setEmail] = useState(''); const [confirmation, setConfirmation] = useState('')
   useEffect(() => { setState(client.state); return client.subscribe(() => setState(client.state)) }, [client])
-  const msg = client.paymentMode === 'production' && state.message === 'ready_checkout'
+  const msg = checkoutError ? messages.unavailable : client.paymentMode === 'production' && state.message === 'ready_checkout'
     ? ['Email 已驗證，可前往綠界結帳。', 'Email verified. ECPay checkout is available.']
     : messages[state.message] || messages.unavailable
   return <section className="buyer-panel" aria-label="購買與啟用 / Purchase and access">
@@ -41,15 +43,22 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
     <p>完整版需連線驗證及使用。<br />Full Access requires an internet connection.</p>
     <p role="status" aria-live="polite">{msg[0]}<br />{msg[1]}</p>
     <label>Email<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
+    <p>已付款？輸入購買時的 Email 並要求啟用信，再用此瀏覽器開啟信中連結。<br />
+      Already paid? Enter your purchase email, request an access email, and open the link in this browser.</p>
+    <button type="button" disabled={state.busy || !email} onClick={() => { setCheckoutError(false); void client.claimEmail(email) }}>要求啟用信 / Request access email</button>
     <label>再次確認 Email / Confirm email<input type="email" autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
-    <button type="button" disabled={state.busy || !email || email !== confirmation} onClick={() => void client.createOrder(email, confirmation)}>建立訂單並寄驗證信 / Create order</button>
+    <button type="button" disabled={state.busy || !email || email !== confirmation} onClick={() => { setCheckoutError(false); void client.createOrder(email, confirmation) }}>建立訂單並寄驗證信 / Create order</button>
     {state.amount !== null && <p>後端訂單金額 / Order total: NT${state.amount}</p>}
-    {state.orderId && <><button type="button" disabled={state.busy} onClick={() => void client.refreshOrder()}>確認 Email／付款狀態 / Check status</button>
+    {state.orderId && <><button type="button" disabled={state.busy} onClick={() => { setCheckoutError(false); void client.refreshOrder() }}>確認 Email／付款狀態 / Check status</button>
       <button type="button" disabled={state.busy || !state.emailVerified || state.orderStatus !== 'pending'} onClick={async () => {
-        const data = await client.checkout(); if (data) submitCheckout(data, document, client.paymentMode)
+        setCheckoutError(false)
+        const data = await client.checkout()
+        if (data) {
+          try { submitCheckout(data, document, client.paymentMode) }
+          catch { setCheckoutError(true) }
+        }
       }}>{client.paymentMode === 'production' ? '綠界結帳 / ECPay checkout' : '綠界測試結帳 / ECPay Stage checkout'}</button></>}
-    <button type="button" disabled={state.busy || !email} onClick={() => void client.claimEmail(email)}>要求啟用信 / Request access email</button>
-    <button type="button" disabled={state.busy} onClick={() => void client.revalidate()}>重新驗證此裝置 / Recheck this device</button>
+    <button type="button" disabled={state.busy} onClick={() => { setCheckoutError(false); void client.revalidate(true) }}>重新驗證此裝置 / Recheck this device</button>
     <p>付款返回頁面不會自動授權；啟用信需在 15 分鐘內使用。<br />Returning from checkout does not grant access. Use access email within 15 minutes.</p>
   </section>
 }

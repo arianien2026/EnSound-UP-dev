@@ -3,7 +3,6 @@ import posthog from 'posthog-js'
 import { BuyerPanel } from './payment/BuyerPanel'
 import { useBuyer } from './payment/useBuyer'
 import { initialClaim } from './payment/bootstrap'
-const UI_PREVIEW = import.meta.env.DEV && import.meta.env.VITE_ENSOUND_PAYMENT_ENV !== 'production' && import.meta.env.VITE_ENSOUND_UI_PREVIEW === '1' && ['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).get('uiPreview') === '1' && !initialClaim
 import { lookupCmudictWord } from './pronunciation/cmudictLookup'
 import type { WordPronunciation } from './pronunciation/pronunciationTypes'
 
@@ -313,73 +312,13 @@ type FreeUsage = {
 
 const FREE_USAGE_KEY = 'ensound-free-usage'
 
-function DevAccessSwitch({
-  accessLevel,
-  setAccessLevel,
-}: {
-  accessLevel: 'free' | 'full'
-  setAccessLevel: (level: 'free' | 'full') => void
-}) {
-  if (!UI_PREVIEW) return null
-  return (
-    <div
-style={{
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  width: 'fit-content',
-  marginBottom: 8,
-  padding: '6px 9px',
-        borderRadius: 14,
-        background: 'white',
-        border: '1px solid #dbe5ff',
-        boxShadow: '0 4px 18px rgba(36, 64, 120, 0.12)',
-        fontSize: 12,
-      }}
-    >
-      <span>🧪 Dev Access</span>
-
-      <button
-        type="button"
-        onClick={() => setAccessLevel('free')}
-        style={{
-          border: 0,
-          borderRadius: 999,
-          padding: '5px 9px',
-          cursor: 'pointer',
-          background: accessLevel === 'free' ? '#5B8CFF' : '#eef2ff',
-          color: accessLevel === 'free' ? 'white' : '#36517f',
-        }}
-      >
-        FREE
-      </button>
-
-      <button
-        type="button"
-        onClick={() => setAccessLevel('full')}
-        style={{
-          border: 0,
-          borderRadius: 999,
-          padding: '5px 9px',
-          cursor: 'pointer',
-          background: accessLevel === 'full' ? '#5B8CFF' : '#eef2ff',
-          color: accessLevel === 'full' ? 'white' : '#36517f',
-        }}
-      >
-        FULL
-      </button>
-    </div>
-  )
-}
-
 export default function App() {
-const [accessLevel, setAccessLevel] = useState<'free' | 'full'>('free')
-const buyer = useBuyer(!UI_PREVIEW)
-const isFull = buyer.full || (UI_PREVIEW && accessLevel === 'full')
+const buyer = useBuyer()
+const isFull = buyer.full
 type PaywallReason = 'repeat' | 'questions' | null
 
 const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
-  const [showProductInfo, setShowProductInfo] = useState(Boolean(initialClaim) || Boolean(buyer.client.state.orderId))
+  const [showProductInfo, setShowProductInfo] = useState(Boolean(initialClaim) || Boolean(buyer.client?.state.orderId))
   const [legalPage, setLegalPage] = useState<'terms' | 'refund' | 'privacy' | null>(null)
 
   const [freeUsage, setFreeUsage] = useState<FreeUsage>(() => {
@@ -521,7 +460,7 @@ function renderPaywall() {
             setShowProductInfo(true)
           }}
         >
-          {t('解鎖完整版', 'Unlock Full')}
+          {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
         </button>
 
         <button
@@ -1069,7 +1008,7 @@ function nextChallengeQuestion() {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {t('解鎖完整版', 'Unlock Full')}
+                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -1334,7 +1273,7 @@ function nextChallengeQuestion() {
               {t('付款方式', 'Payment')}
             </p>
             <p style={{ margin: '0 0 14px', fontSize: '0.92rem', lineHeight: 1.6 }}>
-              {buyer.client.paymentMode === 'production'
+              {import.meta.env.MODE === 'production-site'
                 ? t('線上付款由綠界科技提供。', 'Online payment is provided by ECPay.')
                 : t('綠界測試付款。', 'ECPay test checkout.')}
             </p>
@@ -1350,8 +1289,8 @@ function nextChallengeQuestion() {
             </p>
           </div>
 
-          {!UI_PREVIEW && <BuyerPanel client={buyer.client} />}
-          {UI_PREVIEW && <p>僅 UI 預覽，不代表付款授權 / UI preview only, no payment entitlement</p>}
+          {buyer.client ? <BuyerPanel client={buyer.client} /> :
+            <p role="status">{t('目前無法連接授權服務，請稍後重試。', 'Access service is unavailable. Please try again later.')}</p>}
           <p style={{ margin: 0, fontSize: '0.92rem' }}>
             {t('客服：', 'Support: ')}
             <a href="mailto:uptools.support@gmail.com">uptools.support@gmail.com</a>
@@ -1667,7 +1606,7 @@ function nextChallengeQuestion() {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {t('解鎖完整版', 'Unlock Full')}
+                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2052,7 +1991,7 @@ if (chooseQuestion >= 5) {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {t('解鎖完整版', 'Unlock Full')}
+                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2195,7 +2134,7 @@ if (chooseQuestion >= 5) {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {t('解鎖完整版', 'Unlock Full')}
+                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2533,10 +2472,6 @@ if (chooseQuestion >= 5) {
         <section className="app-card contrast-practice consonant-practice">
 <header className="header">
   <div>
-    <DevAccessSwitch
-      accessLevel={accessLevel}
-      setAccessLevel={setAccessLevel}
-    />
     <div className="brand-row">
                 <div className="brand">EnSound <span>UP</span></div>
                 <div className="language-switch" aria-label={t('語言', 'Language')}>
@@ -2544,7 +2479,7 @@ if (chooseQuestion >= 5) {
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
                 </div>
                 <div className="header-utility-links">
-                  <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>{t('解鎖完整版', 'Unlock Full')}</button>
+                  <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>{isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}</button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋', 'Feedback')}</a>
                   <a href="mailto:uptools.support@gmail.com">{t('聯絡我們', 'Contact')}</a>
                 </div>
@@ -2733,7 +2668,7 @@ if (chooseQuestion >= 5) {
                 </div>
                 <div className="header-utility-links">
                   <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>
-                    {t('解鎖完整版', 'Unlock Full')}
+                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋','Feedback')}</a>
                   <a href="mailto:uptools.support@gmail.com">{t('聯絡我們','Contact')}</a>
@@ -2820,7 +2755,7 @@ if (chooseQuestion >= 5) {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {t('解鎖完整版', 'Unlock Full')}
+                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2928,7 +2863,7 @@ if (chooseQuestion >= 5) {
                     className="upgrade-full-button"
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {t('解鎖完整版', 'Unlock Full')}
+                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}

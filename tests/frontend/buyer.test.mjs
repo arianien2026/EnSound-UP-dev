@@ -158,8 +158,8 @@ test('buyer UI renders bilingual status, email confirmation, disabled checkout, 
 })
 test('frozen learning modules stay outside the buyer integration and release preview cannot authorize',async()=>{
  const source=await readFile('src/App.tsx','utf8')
- assert.match(source,/const isFull = buyer\.full \|\| \(UI_PREVIEW && accessLevel === 'full'\)/)
- assert.match(source,/import\.meta\.env\.DEV/);assert.match(source,/useBuyer\(!UI_PREVIEW\)/)
+ assert.match(source,/const isFull = buyer\.full/)
+ assert.doesNotMatch(source,/UI_PREVIEW|setAccessLevel|DevAccessSwitch/)
 })
 
 test('a failed online check with an otherwise valid stored credential cannot retain FULL',async()=>{
@@ -219,4 +219,56 @@ test('production buyer permits only the explicitly selected provider endpoint', 
   assert.equal(await c.checkout(),null);
   assert.throws(() => submitCheckout({checkout_url:STAGE,fields:{}}, {}, 'production'));
   assert.throws(() => submitCheckout({checkout_url:PRODUCTION,fields:{}}, {}, 'stage'));
+})
+
+test('a stale rejection in another tab cannot erase a rotated device credential', async () => {
+ const store = storage(), first = client(store)
+ await paid(first); await claim(first)
+ let release
+ const stale = client(store, (url, init) => {
+   if (release) return localFetch(url, init)
+   return new Promise(resolve => { release = () => resolve(localFetch(url, init)) })
+ })
+ const checking = stale.revalidate()
+ await fixture('state', {advance_claim: 1})
+ await claim(client(store))
+ const rotated = store.getItem(DEVICE_KEY)
+ release()
+ await checking
+ assert.ok(store.getItem(DEVICE_KEY) === rotated, "rotated device credential was lost")
+ const reopened = client(store)
+ await reopened.start()
+ assert.equal(reopened.state.full, true)
+ assert.equal((await fixture('counts')).devices, 1)
+})
+
+test('a transient status failure preserves the credential and recheck restores access', async () => {
+ const store = storage(), first = client(store)
+ await paid(first); await claim(first)
+ const saved = store.getItem(DEVICE_KEY)
+ let transient = true
+ const reopened = client(store, (url, init) => {
+   if (transient && url.endsWith('/access/status')) throw new TypeError('network unavailable')
+   return localFetch(url, init)
+ })
+ await reopened.start()
+ assert.equal(reopened.state.full, false)
+ assert.equal(store.getItem(DEVICE_KEY), saved)
+ transient = false
+ await reopened.revalidate()
+ assert.equal(reopened.state.full, true)
+ const separate = client()
+ await separate.start()
+ assert.equal(separate.state.full, false)
+})
+
+test('manual recheck explains missing credentials and a pending order cannot overwrite it', async () => {
+ const c = client()
+ await c.createOrder(email, email)
+ await c.revalidate(true)
+ assert.equal(c.state.message, 'device_missing')
+ await c.revalidate()
+ await c.refreshOrder()
+ assert.equal(c.state.message, 'device_missing')
+ assert.equal(c.state.full, false)
 })
