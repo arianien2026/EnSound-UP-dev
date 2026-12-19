@@ -186,8 +186,12 @@ class ControlledE2EHttpTests(existing.ECPayHttpChainTests):
         with self.factory.begin() as session:
             self.assertEqual(session.scalar(select(func.count()).select_from(AuthorizedDevice)), 3)
             session.get(Order, order_id).status = "refund_pending"
+        with patch("app.api.access.datetime") as clock:
+            clock.now.return_value = now + timedelta(hours=3)
+            self.assertEqual(self.client.post("/access/devices", json={"claim_session": proof,
+                              "device_id": str(uuid4())}).status_code, 403)
         for item in headers:
-            self.assertEqual(self.client.get("/access/status", headers=item).status_code, 200)
+            self.assertEqual(self.client.get("/access/status", headers=item).status_code, 401)
         # Synthetic confirmed refund only: never an ECPay refund API request.
         with self.factory.begin() as session:
             session.get(Order, order_id).status = "refunded"

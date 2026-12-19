@@ -164,13 +164,13 @@ class ECPayHttpChainTests(unittest.TestCase):
         with self.factory() as session:
             self.assertEqual(session.scalar(select(func.count()).select_from(Entitlement)), 1)
 
-    def test_pending_refund_preserves_access_completed_refund_denies_access(self):
+    def test_pending_and_completed_refund_deny_access(self):
         order_id, fields = self.verified_checkout()
         self.assertEqual(self.callback(fields).text, "1|OK")
         headers, _, _ = self.activate()
         with self.factory.begin() as session:
             session.get(Order, order_id).status = "refund_pending"
-        self.assertEqual(self.client.get("/access/status", headers=headers).status_code, 200)
+        self.assertEqual(self.client.get("/access/status", headers=headers).status_code, 401)
         self.assertEqual(grant_paid_order(order_id, self.factory).status, "active")
         # Local confirmed-refund state only; no provider refund request.
         with self.factory.begin() as session:

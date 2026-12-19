@@ -190,8 +190,9 @@ class DeviceAccessTests(unittest.TestCase):
                 authorization="Bearer " + data["device_credential"],
                 x_device_id=str(device_id),
             )
-            self.assertEqual(set(json.loads(status.body)),
-                             {"status", "product_code", "credential_expires_at"})
+            payload = json.loads(status.body)
+            self.assertEqual(set(payload), {"status", "product_code", "credential_expires_at", "device_management"})
+            self.assertEqual(payload["device_management"]["browser_code"], str(device_id)[-8:])
             self.assertEqual(status.headers["cache-control"], "no-store")
             for authorization, identifier in (
                 ("Bearer " + data["device_credential"], str(uuid4())),

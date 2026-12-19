@@ -91,6 +91,11 @@ class RecoveredHttpIntegrationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 201)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
             self.assertEqual(self.access(device_id, response.json()["device_credential"]).status_code, 200)
+        current_id, current_registration = registered[-1]
+        metadata = self.access(current_id, current_registration.json()["device_credential"]).json()["device_management"]
+        self.assertEqual(metadata, {"occupied": 3, "limit": 3, "remaining": 0,
+                                    "browser_code": current_id[-8:], "release_available": True,
+                                    "release_available_at": None})
         fourth_proof = self.proof()
         self.assertEqual(self.register(fourth_proof)[1].status_code, 409)
         first_id, first_response = registered[0]
@@ -98,6 +103,10 @@ class RecoveredHttpIntegrationTests(unittest.TestCase):
             headers={"Authorization": "Bearer " + self.proof("device_release")})
         self.assertEqual(release.status_code, 200)
         self.assertEqual(self.access(first_id, first_response.json()["device_credential"]).status_code, 401)
+        metadata = self.access(current_id, current_registration.json()["device_credential"]).json()["device_management"]
+        self.assertEqual((metadata["occupied"], metadata["limit"], metadata["remaining"]), (2, 3, 1))
+        self.assertFalse(metadata["release_available"])
+        self.assertIsNotNone(metadata["release_available_at"])
         cooldown = self.client.post("/access/device-release/devices/" + registered[1][0],
             headers={"Authorization": "Bearer " + self.proof("device_release")})
         self.assertEqual(cooldown.status_code, 409)

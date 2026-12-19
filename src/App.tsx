@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import posthog from 'posthog-js'
-import { BuyerPanel } from './payment/BuyerPanel'
+import { BuyerPanel, DeviceLimitAlert } from './payment/BuyerPanel'
 import { useBuyer } from './payment/useBuyer'
 import { initialClaim } from './payment/bootstrap'
 import { lookupCmudictWord } from './pronunciation/cmudictLookup'
@@ -1283,8 +1283,8 @@ function nextChallengeQuestion() {
             </p>
             <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.6 }}>
               {t(
-                '購買後 7 日內可聯絡客服提出退款申請。退款完成後，完整版使用權將停止。',
-                'You may contact support to request a refund within 7 days of purchase. Full access will end after the refund is completed.',
+                '購買後 7 日內可聯絡客服提出退款申請。退款申請登記後，完整版使用權將停止。',
+                'You may contact support to request a refund within 7 days of purchase. Full access is suspended when the refund request is recorded.',
               )}
             </p>
           </div>
@@ -1339,7 +1339,7 @@ function nextChallengeQuestion() {
             <h3>如何申請</h3>
             <p>請於購買後 7 日內寄信至 uptools.support@gmail.com，並提供足以確認訂單的購買 Email 或相關訂單資訊。請勿以 Email 傳送信用卡完整卡號或其他不必要的敏感資料。</p>
             <h3>退款完成後</h3>
-            <p>退款完成後，該筆購買的 EnSound UP Web 完整版使用權將停止。若日後重新購買，將依重新購買當時的售價與活動條件計算。</p>
+            <p>退款申請登記後，該筆購買的 EnSound UP Web 完整版使用權將停止。若日後重新購買，將依重新購買當時的售價與活動條件計算。</p>
             <p>本退款政策不限制依法不得排除或限制的消費者權利。</p>
           </>
         ) : (
@@ -1348,7 +1348,7 @@ function nextChallengeQuestion() {
             <h3>How to request a refund</h3>
             <p>Email uptools.support@gmail.com within 7 days of purchase and provide the purchase email or order information needed to identify the transaction. Do not email full card numbers or other unnecessary sensitive information.</p>
             <h3>After a refund</h3>
-            <p>Once the refund is completed, access associated with that EnSound UP Web Full purchase will end. A later repurchase will use the price and promotion available at that time.</p>
+            <p>Access to the EnSound UP Web Full purchase is suspended when the refund request is recorded. A later repurchase will use the price and promotion available at that time.</p>
             <p>This policy does not limit consumer rights that cannot legally be excluded or restricted.</p>
           </>
         ),
@@ -1417,6 +1417,9 @@ function nextChallengeQuestion() {
 
   function MainNav({ active }: { active: 'sentence' | 'vowel' | 'vowelBasics' | 'consonant' | 'consonantTest' | 'guided' | 'choose2' | 'lab' | 'level2' }) {
     return (
+    <>
+    {buyer.deviceLimit && !showProductInfo && <DeviceLimitAlert notice={buyer.deviceLimit}
+      onManage={() => setShowProductInfo(true)} onDismiss={() => buyer.client?.dismissDeviceLimit()} />}
     <div className="mode-switch">
       <button className={`mode-button ${active === 'sentence' ? 'active' : ''}`} onClick={() => {
         stopChooseLoop(); stopQaLoop(); stopL2Loop(); stopContrastRepeat(); stopASoundRepeat(); setScreen('sentence')
@@ -1443,6 +1446,7 @@ function nextChallengeQuestion() {
         stopChooseLoop(); stopQaLoop(); stopL2Loop(); stopContrastRepeat(); stopASoundRepeat(); stopConsonantLoop(); setConsonantTestQuestions([]); setPaywallReason(null); setScreen('consonantTest')
       }}>{t('子音測驗', 'Consonant Test')}</button>
     </div>
+    </>
     )
   }
 

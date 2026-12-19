@@ -86,9 +86,9 @@ def issue_claim_if_eligible(session: Session, email: str, client_ip: str, now: d
             Entitlement.entitlement_email == email,
             Entitlement.status == "active",
             Order.email_verified_at.is_not(None),
-            Order.status.in_(("paid", "refund_pending")),
+            Order.status == "paid",
             Order.payment_environment == payment_environment(),
-        ).order_by(Entitlement.created_at.desc(), Entitlement.id.desc()).limit(1)
+        ).order_by(Entitlement.created_at.desc(), Entitlement.id.desc()).limit(1).with_for_update(of=Order)
     ).scalar_one_or_none()
     if not email_allowed or entitlement is None:
         return None
@@ -125,7 +125,7 @@ def redeem_claim(session: Session, token: str, now: datetime) -> str | None:
     if entitlement is None or entitlement.status != "active":
         return None
     require_scoped_email(entitlement.entitlement_email)
-    if (order is None or order.status not in ("paid", "refund_pending") or
+    if (order is None or order.status != "paid" or
             order.payment_environment != payment_environment() or
             order.email_verified_at is None):
         return None

@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.services.device_release import RELEASE_COOLDOWN
 from app.services.ecpay_stage import payment_environment
 from app.models import AuthorizedDevice, EmailClaimSession, Entitlement, Order
 from app.services.entitlement_grant import IneligibleEntitlementOrder, _eligible_order
@@ -28,7 +29,9 @@ class IneligibleAccess(Exception):
 
 
 class DeviceLimitReached(Exception):
-    pass
+    def __init__(self, occupied: int):
+        super().__init__("Device limit reached")
+        self.occupied = occupied
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,12 @@ class RegisteredDevice:
 class OnlineAccess:
     product_code: str
     credential_expires_at: datetime
+    occupied: int
+    limit: int
+    remaining: int
+    browser_code: str
+    release_available: bool
+    release_available_at: datetime | None
 
 
 def _digest(value: str) -> str:
@@ -75,6 +84,8 @@ def register_device(session: Session, claim_credential: str, device_id: UUID,
         order = _eligible_order(session, reference.source_order_id)  # Locks the paid order.
     except IneligibleEntitlementOrder:
         raise IneligibleAccess() from None
+    if order.status != "paid":
+        raise IneligibleAccess()
     entitlement = session.execute(select(Entitlement).where(
         Entitlement.id == claim.entitlement_id,
     ).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
@@ -96,7 +107,7 @@ def register_device(session: Session, claim_credential: str, device_id: UUID,
             AuthorizedDevice.revoked_at.is_(None),
         ))
         if count >= MAX_DEVICES:
-            raise DeviceLimitReached()
+            raise DeviceLimitReached(count)
 
     credential = secrets.token_urlsafe(32)
     expiry = now + ONLINE_CREDENTIAL_LIFETIME
@@ -128,7 +139,7 @@ def verify_online_access(session: Session, device_id: UUID, credential: str,
     if entitlement is None or entitlement.status != "active" or entitlement.product_code != PRODUCT_CODE:
         return None
     order = session.get(Order, entitlement.source_order_id)
-    if (order is None or order.status not in ("paid", "refund_pending") or
+    if (order is None or order.status != "paid" or
             order.paid_at is None or order.email_verified_at is None or
             order.product_code != PRODUCT_CODE or order.currency != "TWD" or
             type(order.amount) is not int or order.amount <= 0 or
@@ -136,4 +147,14 @@ def verify_online_access(session: Session, device_id: UUID, credential: str,
             order.payment_environment != payment_environment() or order.provider_paid_at is None or
             entitlement.entitlement_email != order.entitlement_email):
         return None
-    return OnlineAccess(entitlement.product_code, _utc(device.credential_expires_at))
+    occupied = session.scalar(select(func.count()).select_from(AuthorizedDevice).where(
+        AuthorizedDevice.entitlement_id == entitlement.id,
+        AuthorizedDevice.revoked_at.is_(None),
+    ))
+    available_at = (_utc(entitlement.last_device_released_at) + RELEASE_COOLDOWN
+                    if entitlement.last_device_released_at is not None else None)
+    release_available = available_at is None or now >= available_at
+    return OnlineAccess(entitlement.product_code, _utc(device.credential_expires_at),
+                        occupied, MAX_DEVICES, max(0, MAX_DEVICES - occupied),
+                        str(device.device_id)[-8:], release_available,
+                        None if release_available else available_at)

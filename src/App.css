@@ -1965,3 +1965,40 @@ footer {
 .buyer-panel input { display:block; width:100%; box-sizing:border-box; padding:9px; margin-top:5px; }
 .buyer-panel button { margin:5px 5px 5px 0; padding:8px 12px; border:1px solid #dbe5ff; border-radius:9px; cursor:pointer; }
 .buyer-panel button:disabled { opacity:.5; cursor:default; }
+
+.device-limit-alert {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin-block: 12px;
+  padding: 12px;
+  border: 2px solid #bd651b;
+  border-radius: 12px;
+  background: #fff4de;
+  color: #512705;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.device-limit-alert p { margin: 6px 0; }
+
+.device-limit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.device-limit-actions button {
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 1px solid #9c4e13;
+  border-radius: 8px;
+  background: #fff;
+  color: #512705;
+  cursor: pointer;
+}
+
+.device-limit-actions button:first-child {
+  background: #713407;
+  color: #fff;
+}

@@ -39,7 +39,7 @@ class BuyerHttpTests(controlled.existing.ECPayHttpChainTests):
     test_order_email_checkout_callback_claim_device_full_access = controlled.existing.ECPayHttpChainTests.test_order_email_checkout_callback_claim_device_full_access
     test_invalid_signature_amount_and_simulated_result_never_issue_access = controlled.existing.ECPayHttpChainTests.test_invalid_signature_amount_and_simulated_result_never_issue_access
     test_interrupted_grant_keeps_paid_then_authenticated_retry_recovers = controlled.existing.ECPayHttpChainTests.test_interrupted_grant_keeps_paid_then_authenticated_retry_recovers
-    test_pending_refund_preserves_access_completed_refund_denies_access = controlled.existing.ECPayHttpChainTests.test_pending_refund_preserves_access_completed_refund_denies_access
+    test_pending_and_completed_refund_deny_access = controlled.existing.ECPayHttpChainTests.test_pending_and_completed_refund_deny_access
 
     def test_resend_owner_buyer_flow_still_requires_origin_email_and_payment_proof(self):
         self.email = 'owner@example.com'

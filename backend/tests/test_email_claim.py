@@ -131,15 +131,15 @@ class EmailClaimTests(unittest.TestCase):
             self.assertIsNone(redeem_claim(session, later, NOW + timedelta(minutes=12)))
         self.assertIsNone(self.issue(now=NOW + timedelta(minutes=22)))
 
-    def test_refund_pending_claim_stays_eligible_and_one_time(self):
+    def test_refund_pending_blocks_new_and_existing_claim(self):
         order_id, entitlement_id = self.eligible()
-        with self.factory.begin() as session:
-            session.get(Order, order_id).status = "refund_pending"
         token = self.issue()
         self.assertIsNotNone(token)
         with self.factory.begin() as session:
-            self.assertIsNotNone(redeem_claim(session, token, NOW + timedelta(minutes=1)))
-            self.assertIsNone(redeem_claim(session, token, NOW + timedelta(minutes=2)))
+            session.get(Order, order_id).status = "refund_pending"
+        self.assertIsNone(self.issue(now=NOW + timedelta(minutes=11)))
+        with self.factory.begin() as session:
+            self.assertIsNone(redeem_claim(session, token, NOW + timedelta(minutes=1)))
         with self.factory() as session:
             self.assertEqual(session.get(Order, order_id).status, "refund_pending")
             self.assertEqual(session.get(Entitlement, entitlement_id).status, "active")

@@ -161,7 +161,7 @@ class PaymentAccessChainTests(unittest.TestCase):
             self.assertEqual(session.scalar(select(func.count()).select_from(Entitlement)), 1)
         self.claim_and_activate()
 
-    def test_refund_pending_preserves_access_then_confirmed_refund_cannot_regrant(self):
+    def test_refund_pending_blocks_access_then_confirmed_refund_cannot_regrant(self):
         self.assertEqual(self.callback().body, b"1|OK")
         first_device, first_credential = self.claim_and_activate()
         with self.factory.begin() as session:
@@ -178,13 +178,10 @@ class PaymentAccessChainTests(unittest.TestCase):
             self.assertEqual(order.status, "refund_pending")
             self.assertEqual((order.paid_at, order.provider_trade_no, order.provider_paid_at), identity)
         with patch("app.api.access.get_session_factory", return_value=self.factory):
-            status = online_entitlement_status(authorization="Bearer " + first_credential,
-                                               x_device_id=str(first_device))
-            self.assertEqual(json.loads(status.body)["status"], "active")
-        # Advance only the request clock past the existing claim resend cooldown.
-        with patch("app.api.access.datetime") as clock:
-            clock.now.return_value = self.now + timedelta(minutes=11)
-            second_device, second_credential = self.claim_and_activate()
+            with self.assertRaises(HTTPException) as denied:
+                online_entitlement_status(authorization="Bearer " + first_credential,
+                                          x_device_id=str(first_device))
+            self.assertEqual(denied.exception.status_code, 401)
         # Synthetic confirmed-refund fixture; no provider refund is executed.
         with self.factory.begin() as session:
             session.get(Order, self.order_id).status = "refunded"
@@ -201,8 +198,7 @@ class PaymentAccessChainTests(unittest.TestCase):
         self.assertEqual((result.attempted, result.activated, result.rejected, result.failed),
                          (1, 0, 1, 0))
         with patch("app.api.access.get_session_factory", return_value=self.factory):
-            for device, credential in ((first_device, first_credential),
-                                       (second_device, second_credential)):
+            for device, credential in ((first_device, first_credential),):
                 with self.assertRaises(HTTPException) as denied:
                     online_entitlement_status(authorization="Bearer " + credential,
                                               x_device_id=str(device))
@@ -224,7 +220,8 @@ class PaymentAccessChainTests(unittest.TestCase):
             permit=_issue_recovery_permit(self.factory, [self.order_id]))
         self.assertEqual((result.attempted, result.activated, result.rejected, result.failed),
                          (1, 1, 0, 0))
-        self.claim_and_activate()
+        with self.factory() as session:
+            self.assertEqual(session.scalar(select(Entitlement)).status, "active")
 
     def test_invalid_and_simulated_notifications_never_authorize(self):
         cases = (

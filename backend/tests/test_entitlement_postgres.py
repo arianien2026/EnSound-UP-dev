@@ -716,12 +716,12 @@ finally:
                                 {"requested_at": now - timedelta(days=10), "evidence_at": now}):
                     self.assertEqual(operate(evidence.model_copy(update=changes), apply=True)[0], 1)
                 self.assertEqual(operate(evidence, apply=True), (0, {"result": "refund_pending"}))
-                self.assertIsNotNone(access_status())
+                self.assertIsNone(access_status())
                 self.assertEqual(operate(followups=True), (0, {"manual_follow_up_order_ids": [str(order_id)]}))
                 for outcome in ("failed", "uncertain"):
                     item = evidence.model_copy(update={"outcome": outcome, "reference": outcome, "evidence_at": now})
                     self.assertEqual(operate(item, apply=True), (0, {"result": "refund_pending"}))
-                    self.assertIsNotNone(access_status())
+                    self.assertIsNone(access_status())
                 confirmed = evidence.model_copy(update={
                     "outcome": "confirmed", "reference": "provider-confirmed-001", "evidence_at": now,
                 })

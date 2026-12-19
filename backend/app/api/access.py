@@ -21,7 +21,7 @@ from app.services.email_delivery import (
     EmailConfig, EmailDeliveryError, get_email_config, send_claim_email, send_release_email,
 )
 from app.services.device_access import (
-    DeviceLimitReached, IneligibleAccess, InvalidClaimSession, register_device,
+    MAX_DEVICES, DeviceLimitReached, IneligibleAccess, InvalidClaimSession, register_device,
     verify_online_access,
 )
 from app.services.device_release import (
@@ -207,8 +207,12 @@ def register_claimed_device(body: RegisterDeviceRequest) -> JSONResponse:
         raise HTTPException(status_code=401, detail="Invalid or expired claim session") from None
     except IneligibleAccess:
         raise HTTPException(status_code=403, detail="Access unavailable") from None
-    except DeviceLimitReached:
-        raise HTTPException(status_code=409, detail="Device limit reached") from None
+    except DeviceLimitReached as error:
+        return JSONResponse({
+            "detail": "Device limit reached",
+            "code": "device_limit",
+            "capacity": {"occupied": error.occupied, "limit": MAX_DEVICES, "entitlement_active": True},
+        }, status_code=409, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     except (SQLAlchemyError, RuntimeError, ValueError):
         raise HTTPException(status_code=503, detail="Device registration unavailable") from None
     return JSONResponse({
@@ -244,6 +248,11 @@ def online_entitlement_status(
     return JSONResponse({
         "status": "active", "product_code": status.product_code,
         "credential_expires_at": status.credential_expires_at.isoformat(),
+        "device_management": {
+            "occupied": status.occupied, "limit": status.limit, "remaining": status.remaining,
+            "browser_code": status.browser_code, "release_available": status.release_available,
+            "release_available_at": status.release_available_at.isoformat() if status.release_available_at else None,
+        },
     }, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 

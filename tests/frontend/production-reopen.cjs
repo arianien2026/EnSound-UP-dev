@@ -148,11 +148,11 @@ const nextOutput = async child => (await once(child.stdout, 'data'))[0].toString
     page = context.pages()[0];
     await page.goto(app);
     await showPanel(page);
-    await full(page);
+    await status(page, /Access is invalid or revoked|No device credential was found/);
     await post('/__fixture__/state', {refund: 'refunded'});
     await panel(page).getByRole('button', {name: /Recheck this device/}).click();
-    await status(page, /Access is invalid or revoked/);
-    console.log('PASS refund pending keeps access; confirmed synthetic refund denies the device');
+    await status(page, /Access is invalid or revoked|No device credential was found/);
+    console.log('PASS refund pending immediately denies access and confirmed refund stays locked');
   } finally {
     if (context) await context.close();
     for (const child of [fixture, vite]) if (child.exitCode === null) child.kill('SIGTERM');
