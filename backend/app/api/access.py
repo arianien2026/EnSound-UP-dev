@@ -85,14 +85,19 @@ def _release_session(authorization: str | None) -> str:
 @router.post("/access/device-release/email-links", status_code=202)
 def request_release_link(body: ClaimLinkRequest, request: Request,
                          background_tasks: BackgroundTasks) -> dict[str, str]:
+    stage = "email_config"
     try:
         config = get_email_config()
+        stage = "rate_limit_key"
+        secret = get_rate_limit_key()
+        stage = "database_transaction"
         with get_session_factory().begin() as session:
             token = issue_release_if_eligible(
                 session, str(body.email), request.client.host if request.client else "unknown",
-                datetime.now(timezone.utc), get_rate_limit_key(),
+                datetime.now(timezone.utc), secret,
             )
     except (SQLAlchemyError, RuntimeError, ValueError, EmailDeliveryError):
+        logging.warning("Device release request unavailable: %s", stage)
         raise HTTPException(status_code=503, detail="Device release service unavailable") from None
     background_tasks.add_task(_deliver_release, str(body.email), token, config)
     return {"message": "If eligible, a device release email will be sent."}
