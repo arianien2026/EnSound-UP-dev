@@ -741,6 +741,78 @@ finally:
                 self.assertEqual(entitlement.status, "revoked")
                 self.assertEqual(entitlement.revocation_reason, "provider_refund_confirmed")
 
+    def test_controlled_device_window_with_read_only_default(self):
+        from app.dev_device_window import device_transaction
+        from app.services.email_claim import issue_release_if_eligible, redeem_release_claim
+        now, order_id, entitlement_id = datetime.now(timezone.utc), uuid4(), uuid4()
+        email = "window-pg@example.com"
+        with self.factory.begin() as session:
+            session.add(Order(
+                id=order_id, entitlement_email=email, product_code=PRODUCT_CODE,
+                currency="TWD", amount=199, pricing_code="regular", status="paid",
+                created_at=now, expires_at=now + timedelta(hours=2), paid_at=now,
+                email_verified_at=now, provider_order_id="ES" + order_id.hex[:18],
+                provider_trade_no=order_id.hex[:20], payment_environment="ecpay_stage",
+                provider_payment_type="Credit_CreditCard", provider_paid_at=now,
+            ))
+            session.flush()
+            session.add(Entitlement(id=entitlement_id, source_order_id=order_id,
+                product_code=PRODUCT_CODE, entitlement_email=email, status="active",
+                activated_at=now, updated_at=now))
+            session.flush()
+            devices = [self._synthetic_refund_device(session, entitlement_id, now) for _ in range(3)]
+        ro = create_engine(self.engine.url, connect_args={"options": "-c default_transaction_read_only=on"})
+        self.addCleanup(ro.dispose)
+        factory = sessionmaker(bind=ro)
+        scope = (entitlement_id, devices[0][0], now)
+        key = b"synthetic-rate-limiter-key-for-local-tests"
+        with patch("app.dev_device_window._scope", return_value=scope):
+            with self.assertRaises(ValueError):
+                with device_transaction(factory, "release_request", email="other@example.com"):
+                    self.fail("wrong mailbox")
+            with device_transaction(factory, "release_request", email=email) as session:
+                token = issue_release_if_eligible(session, email, "local", now, key)
+                self.assertIsNotNone(token)
+            with self.assertRaises(ValueError):
+                with device_transaction(factory, "release_request", email=email):
+                    self.fail("duplicate issuance")
+            with self.assertRaises(ValueError):
+                with device_transaction(factory, "claim_request", email=email):
+                    self.fail("claim before release")
+            with device_transaction(factory, "release_redeem", credential=token) as session:
+                proof = redeem_release_claim(session, token, now)
+                self.assertIsNotNone(proof)
+            with self.assertRaises(ValueError):
+                with device_transaction(factory, "release_device", credential=proof, device_id=devices[1][0]):
+                    self.fail("wrong device")
+            with device_transaction(factory, "release_device", credential=proof, device_id=devices[0][0]) as session:
+                release_device(session, proof, devices[0][0], now)
+            # Shared resend interval applies even after the release.
+            with device_transaction(factory, "claim_request", email=email) as session:
+                token = issue_claim_if_eligible(session, email, "local", now + timedelta(minutes=11), key)
+                self.assertIsNotNone(token)
+            with device_transaction(factory, "claim_redeem", credential=token) as session:
+                claim = redeem_claim(session, token, now + timedelta(minutes=11))
+                self.assertIsNotNone(claim)
+            with self.assertRaises(ValueError):
+                with device_transaction(factory, "claim_device", credential=claim, device_id=devices[1][0]):
+                    self.fail("existing device rotation")
+            replacement = uuid4()
+            with device_transaction(factory, "claim_device", credential=claim, device_id=replacement) as session:
+                registered = register_device(session, claim, replacement, now + timedelta(minutes=11))
+            with self.assertRaises(ValueError):
+                with device_transaction(factory, "claim_request", email=email):
+                    self.fail("window must close after replacement")
+        with factory.begin() as session:
+            self.assertEqual(session.scalar(text("SHOW transaction_read_only")), "on")
+            self.assertEqual(session.scalar(text("SHOW default_transaction_read_only")), "on")
+            self.assertIsNotNone(verify_online_access(session, replacement, registered.credential, now + timedelta(minutes=11)))
+            self.assertIsNone(verify_online_access(session, *devices[0], now))
+            for device in devices[1:]:
+                self.assertIsNotNone(verify_online_access(session, *device, now))
+            self.assertEqual(session.scalar(select(func.count()).select_from(AuthorizedDevice).where(
+                AuthorizedDevice.entitlement_id == entitlement_id, AuthorizedDevice.revoked_at.is_(None))), 3)
+
     def _synthetic_refund_device(self, session, entitlement_id, now):
         device_id, credential = uuid4(), secrets.token_urlsafe(32)
         session.add(AuthorizedDevice(

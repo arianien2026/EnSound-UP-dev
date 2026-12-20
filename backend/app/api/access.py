@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.orders import _PAGE_HEADERS
 from app.database import get_session_factory
+from app.dev_device_window import device_transaction
 from app.dev_frontend import payment_frontend_url
 from app.services.email_claim import (
     allow_redemption_attempt, get_rate_limit_key, issue_claim_if_eligible,
@@ -91,7 +92,7 @@ def request_release_link(body: ClaimLinkRequest, request: Request,
         stage = "rate_limit_key"
         secret = get_rate_limit_key()
         stage = "database_transaction"
-        with get_session_factory().begin() as session:
+        with device_transaction(get_session_factory(), "release_request", email=str(body.email)) as session:
             token = issue_release_if_eligible(
                 session, str(body.email), request.client.host if request.client else "unknown",
                 datetime.now(timezone.utc), secret,
@@ -106,7 +107,7 @@ def request_release_link(body: ClaimLinkRequest, request: Request,
 @router.post("/access/device-release/email-links/redeem")
 def redeem_release_link(body: RedeemClaimRequest, request: Request) -> JSONResponse:
     try:
-        with get_session_factory().begin() as session:
+        with device_transaction(get_session_factory(), "release_redeem", credential=body.token) as session:
             now = datetime.now(timezone.utc)
             allowed = allow_redemption_attempt(
                 session, request.client.host if request.client else "unknown", now,
@@ -127,7 +128,7 @@ def redeem_release_link(body: RedeemClaimRequest, request: Request) -> JSONRespo
 def release_device_list(authorization: str | None = Header(default=None)) -> JSONResponse:
     credential = _release_session(authorization)
     try:
-        with get_session_factory().begin() as session:
+        with device_transaction(get_session_factory(), "release_list", credential=credential) as session:
             devices = list_release_devices(session, credential, datetime.now(timezone.utc))
     except InvalidReleaseSession:
         raise HTTPException(status_code=401, detail="Release authorization unavailable") from None
@@ -146,7 +147,7 @@ def release_claimed_device(device_id: UUID4,
                            authorization: str | None = Header(default=None)) -> JSONResponse:
     credential = _release_session(authorization)
     try:
-        with get_session_factory().begin() as session:
+        with device_transaction(get_session_factory(), "release_device", credential=credential, device_id=device_id) as session:
             released_at = release_device(session, credential, device_id, datetime.now(timezone.utc))
     except InvalidReleaseSession:
         raise HTTPException(status_code=401, detail="Release authorization unavailable") from None
@@ -167,7 +168,7 @@ def request_claim_link(body: ClaimLinkRequest, request: Request,
     try:
         config = get_email_config()
         secret = get_rate_limit_key()
-        with get_session_factory().begin() as session:
+        with device_transaction(get_session_factory(), "claim_request", email=str(body.email)) as session:
             token = issue_claim_if_eligible(
                 session, str(body.email), request.client.host if request.client else "unknown",
                 now, secret,
@@ -182,7 +183,7 @@ def request_claim_link(body: ClaimLinkRequest, request: Request,
 @router.post("/access/email-links/redeem")
 def redeem_email_link(body: RedeemClaimRequest, request: Request) -> JSONResponse:
     try:
-        with get_session_factory().begin() as session:
+        with device_transaction(get_session_factory(), "claim_redeem", credential=body.token) as session:
             now = datetime.now(timezone.utc)
             allowed = allow_redemption_attempt(
                 session, request.client.host if request.client else "unknown", now,
@@ -205,7 +206,7 @@ def redeem_email_link(body: RedeemClaimRequest, request: Request) -> JSONRespons
 @router.post("/access/devices", status_code=201)
 def register_claimed_device(body: RegisterDeviceRequest) -> JSONResponse:
     try:
-        with get_session_factory().begin() as session:
+        with device_transaction(get_session_factory(), "claim_device", credential=body.claim_session, device_id=body.device_id) as session:
             device = register_device(session, body.claim_session, body.device_id,
                                      datetime.now(timezone.utc))
     except InvalidClaimSession:
