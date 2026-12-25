@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.orders import _PAGE_HEADERS
 from app.database import get_session_factory
-from app.dev_device_window import device_transaction
+from app.dev_device_window import device_transaction, _scope as device_window_scope
 from app.dev_frontend import payment_frontend_url
 from app.services.email_claim import (
     allow_redemption_attempt, get_rate_limit_key, issue_claim_if_eligible,
@@ -23,7 +23,7 @@ from app.services.email_delivery import (
 )
 from app.services.device_access import (
     MAX_DEVICES, DeviceLimitReached, IneligibleAccess, InvalidClaimSession, register_device,
-    verify_online_access,
+    verify_online_access, renew_online_access,
 )
 from app.services.device_release import (
     InvalidReleaseSession, ReleaseCooldown, ReleaseUnavailable,
@@ -227,11 +227,7 @@ def register_claimed_device(body: RegisterDeviceRequest) -> JSONResponse:
     }, status_code=201, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
-@router.get("/access/status")
-def online_entitlement_status(
-    authorization: str | None = Header(default=None),
-    x_device_id: str | None = Header(default=None),
-) -> JSONResponse:
+def _device_authorization(authorization: str | None, x_device_id: str | None) -> tuple[UUID, str]:
     if not authorization or not authorization.startswith("Bearer ") or not x_device_id:
         raise HTTPException(status_code=401, detail="Access unavailable")
     credential = authorization[len("Bearer "):]
@@ -243,12 +239,42 @@ def online_entitlement_status(
             any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
                 for ch in credential)):
         raise HTTPException(status_code=401, detail="Access unavailable")
+    return device_id, credential
+
+
+@router.get("/access/status")
+def online_entitlement_status(
+    authorization: str | None = Header(default=None),
+    x_device_id: str | None = Header(default=None),
+) -> JSONResponse:
+    device_id, credential = _device_authorization(authorization, x_device_id)
     try:
         with get_session_factory()() as session:
             status = verify_online_access(session, device_id, credential,
                                           datetime.now(timezone.utc))
     except (SQLAlchemyError, RuntimeError, ValueError):
         raise HTTPException(status_code=503, detail="Access verification unavailable") from None
+    return _online_response(status)
+
+
+@router.post("/access/renew")
+def renew_entitlement_status(
+    authorization: str | None = Header(default=None),
+    x_device_id: str | None = Header(default=None),
+) -> JSONResponse:
+    device_id, credential = _device_authorization(authorization, x_device_id)
+    try:
+        # No exception to database read-only or restricted device-window policy.
+        if device_window_scope() is not None:
+            raise ValueError("Access renewal unavailable during controlled device window")
+        with get_session_factory().begin() as session:
+            status = renew_online_access(session, device_id, credential, datetime.now(timezone.utc))
+    except (SQLAlchemyError, RuntimeError, ValueError):
+        raise HTTPException(status_code=503, detail="Access renewal unavailable") from None
+    return _online_response(status)
+
+
+def _online_response(status) -> JSONResponse:
     if status is None:
         raise HTTPException(status_code=401, detail="Access unavailable")
     return JSONResponse({

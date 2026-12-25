@@ -15,12 +15,12 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 
-from app.api.access import RegisterDeviceRequest, online_entitlement_status, register_claimed_device
+from app.api.access import RegisterDeviceRequest, online_entitlement_status, register_claimed_device, renew_entitlement_status
 from app.database import Base
 from app.models import AuthorizedDevice, EmailClaimSession, Entitlement, Order
 from app.services.device_access import (
     DeviceLimitReached, IneligibleAccess, InvalidClaimSession, ONLINE_CREDENTIAL_LIFETIME,
-    register_device, verify_online_access,
+    register_device, verify_online_access, renew_online_access,
 )
 from app.services.pricing import PRODUCT_CODE
 
@@ -105,6 +105,61 @@ class DeviceAccessTests(unittest.TestCase):
             self.assertIsNone(verify_online_access(session, device_id, first.credential, self.now))
             self.assertIsNotNone(verify_online_access(session, device_id, second.credential, self.now))
             self.assertEqual(session.scalar(select(func.count()).select_from(AuthorizedDevice)), 1)
+
+    def test_rolling_renewal_across_90_days_keeps_same_device_and_credential(self):
+        device_id, issued = self.register(self.claim())
+        expiry = issued.credential_expires_at
+        for day in (1, 22, 23, 46, 69, 92):
+            moment = self.now + timedelta(days=day)
+            with self.factory.begin() as session:
+                result = renew_online_access(session, device_id, issued.credential, moment)
+                self.assertIsNotNone(result)
+                if expiry - moment <= timedelta(days=7):
+                    expiry = moment + ONLINE_CREDENTIAL_LIFETIME
+                self.assertEqual(result.credential_expires_at, expiry)
+                device = session.scalar(select(AuthorizedDevice))
+                self.assertEqual(device.credential_hash, hashlib.sha256(issued.credential.encode()).hexdigest())
+                self.assertEqual(session.scalar(select(func.count()).select_from(AuthorizedDevice)), 1)
+
+    def test_renewal_never_revives_expired_or_invalid_credentials(self):
+        device_id, issued = self.register(self.claim())
+        with self.factory.begin() as session:
+            for identifier, secret, moment in (
+                (device_id, issued.credential, issued.credential_expires_at),
+                (device_id, "z"*43, self.now),
+                (uuid4(), issued.credential, self.now),
+            ):
+                self.assertIsNone(renew_online_access(session, identifier, secret, moment))
+            self.assertEqual(session.scalar(select(AuthorizedDevice)).credential_expires_at.replace(tzinfo=timezone.utc), issued.credential_expires_at)
+
+    def test_renewal_denies_pending_refund_and_released_device(self):
+        device_id, issued = self.register(self.claim())
+        soon = self.now + timedelta(days=25)
+        with self.factory.begin() as session:
+            session.get(Order, self.order_id).status = "refund_pending"
+        with self.factory.begin() as session:
+            self.assertIsNone(renew_online_access(session, device_id, issued.credential, soon))
+            session.get(Order, self.order_id).status = "paid"
+            session.scalar(select(AuthorizedDevice)).revoked_at = soon
+        with self.factory.begin() as session:
+            self.assertIsNone(renew_online_access(session, device_id, issued.credential, soon))
+
+    def test_renew_endpoint_commits_and_status_remains_read_only(self):
+        device_id, issued = self.register(self.claim())
+        with self.factory.begin() as session:
+            row = session.scalar(select(AuthorizedDevice))
+            row.credential_expires_at = self.now + timedelta(days=1)
+        kwargs = dict(authorization="Bearer " + issued.credential, x_device_id=str(device_id))
+        with patch("app.api.access.get_session_factory", return_value=self.factory):
+            before = json.loads(online_entitlement_status(**kwargs).body)
+            self.assertEqual(datetime.fromisoformat(before["credential_expires_at"]), self.now + timedelta(days=1))
+            renewed = json.loads(renew_entitlement_status(**kwargs).body)
+            self.assertGreater(datetime.fromisoformat(renewed["credential_expires_at"]), self.now + timedelta(days=29))
+            self.assertEqual(json.loads(online_entitlement_status(**kwargs).body), renewed)
+            self.assertEqual(renewed["device_management"]["occupied"], 1)
+            with self.assertRaises(HTTPException) as error:
+                renew_entitlement_status(authorization="Bearer " + "z"*43, x_device_id=str(device_id))
+            self.assertEqual(error.exception.status_code, 401)
 
     def test_invalid_expired_scoped_claim_and_wrong_device_denied(self):
         with self.assertRaises(InvalidClaimSession):

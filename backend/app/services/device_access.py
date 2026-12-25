@@ -18,6 +18,7 @@ from app.services.pricing import PRODUCT_CODE
 
 MAX_DEVICES = 3
 ONLINE_CREDENTIAL_LIFETIME = timedelta(days=30)
+RENEWAL_WINDOW = timedelta(days=7)
 
 
 class InvalidClaimSession(Exception):
@@ -158,3 +159,52 @@ def verify_online_access(session: Session, device_id: UUID, credential: str,
                         occupied, MAX_DEVICES, max(0, MAX_DEVICES - occupied),
                         str(device.device_id)[-8:], release_available,
                         None if release_available else available_at)
+
+
+def renew_online_access(session: Session, device_id: UUID, credential: str,
+                        now: datetime) -> OnlineAccess | None:
+    """Extend only a currently valid device, serialized with Claim, release and refund.
+    Reuse the existing secret so concurrent tabs and lost responses remain recoverable.
+    Caller must commit before returning the extended expiry.
+    """
+    digest = _digest(credential)
+    reference = session.execute(
+        select(AuthorizedDevice.entitlement_id, Entitlement.source_order_id)
+        .join(Entitlement, Entitlement.id == AuthorizedDevice.entitlement_id)
+        .where(AuthorizedDevice.device_id == device_id,
+               AuthorizedDevice.credential_hash == digest,
+               AuthorizedDevice.revoked_at.is_(None))
+    ).one_or_none()
+    if reference is None:
+        return None
+    try:
+        order = _eligible_order(session, reference.source_order_id)
+    except IneligibleEntitlementOrder:
+        return None
+    if order.status != "paid":
+        return None
+    entitlement = session.execute(
+        select(Entitlement).where(Entitlement.id == reference.entitlement_id)
+        .with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if (entitlement is None or entitlement.status != "active" or
+            entitlement.source_order_id != order.id or
+            entitlement.entitlement_email != order.entitlement_email or
+            entitlement.product_code != order.product_code):
+        return None
+    device = session.execute(select(AuthorizedDevice).where(
+        AuthorizedDevice.entitlement_id == entitlement.id,
+        AuthorizedDevice.device_id == device_id,
+        AuthorizedDevice.credential_hash == digest,
+        AuthorizedDevice.revoked_at.is_(None),
+    ).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
+    # Recheck expiry after lock acquisition, not at the start of a blocked request.
+    if session.bind.dialect.name == "postgresql":
+        now = max(now, session.scalar(select(func.clock_timestamp())))
+    if device is None or _utc(device.credential_expires_at) <= now:
+        return None
+    if _utc(device.credential_expires_at) - now <= RENEWAL_WINDOW:
+        device.credential_expires_at = now + ONLINE_CREDENTIAL_LIFETIME
+        device.updated_at = now
+        session.flush()
+    return verify_online_access(session, device_id, credential, now)

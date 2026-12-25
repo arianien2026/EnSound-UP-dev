@@ -7,6 +7,7 @@ export const DEVICE_KEY = 'ensound-dev-device-v1'
 const ORDER_KEY = 'ensound-dev-pending-order-v1'
 const DEVICE_LIMIT_KEY = 'ensound-device-limit-v1'
 const DEVICE_ID_KEY = 'ensound-dev-device-id-v1'
+const RENEWAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -151,18 +152,45 @@ export class BuyerClient {
       return
     }
     this.update({ full: false, deviceManagement: null, message: 'checking' }) // Never trust a persisted flag or a cached authorization.
-    if (Date.parse(d.expiresAt) <= this.now()) { this.remove(DEVICE_KEY); this.update({ message: 'expired' }); return }
     try {
-      const data = await this.request('/access/status', undefined,
-        { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId })
+      const headers = { Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId }
+      let data = await this.request('/access/status', undefined, headers)
+      const validExpiry = (result: any) => {
+        const expiry = Date.parse(result.credential_expires_at)
+        if (result.status !== 'active' || result.product_code !== PRODUCT || !Number.isFinite(expiry) || expiry <= this.now()) throw new Error('Invalid access response')
+        return expiry
+      }
+      let expiry = validExpiry(data)
       if (rev !== this.revision) return
       if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)
-      const expiry = Date.parse(data.credential_expires_at)
-      if (data.status !== 'active' || data.product_code !== PRODUCT || !Number.isFinite(expiry) || expiry <= this.now()) throw new BuyerError(401)
+      if (expiry - this.now() <= RENEWAL_WINDOW_MS) {
+        try {
+          const renewed = await this.request('/access/renew', {}, headers)
+          const newExpiry = validExpiry(renewed)
+          if (newExpiry < expiry) throw new Error('Invalid renewal expiry')
+          data = renewed
+          expiry = newExpiry
+        } catch (error) {
+          // A definitive refusal must never fall back to the earlier grant.
+          if (error instanceof BuyerError && [401, 403].includes(error.status)) throw error
+          // A lost response or temporary failure is recoverable with the same
+          // credential; the earlier authoritative status is valid until expiry.
+          if (expiry <= this.now()) throw error
+        }
+      }
+      if (rev !== this.revision) return
+      if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)
+      if (expiry <= this.now()) throw new Error('Access expired')
+      // Server expiry is authoritative, even if another tab renewed while this
+      // tab was closed. Reuse the credential and preserve the device identity.
+      if (expiry !== Date.parse(d.expiresAt)) {
+        try { this.write(DEVICE_KEY, JSON.stringify({...d, expiresAt: new Date(expiry).toISOString()})) }
+        catch { /* A valid online check still authorizes; retry storage next check. */ }
+      }
       this.remove(DEVICE_LIMIT_KEY)
       this.update({ full: true, deviceLimit: null, deviceManagement: readDeviceManagement(data.device_management), message: 'active' })
       clearTimeout(this.expiryTimer)
-      this.expiryTimer = setTimeout(() => { this.deny('expired') }, Math.min(expiry - this.now(), 2147483647))
+      this.expiryTimer = setTimeout(() => { if (expiry <= this.now()) this.deny('expired'); else void this.revalidate() }, Math.min(expiry - this.now(), 2147483647))
     } catch (error) {
       if (rev !== this.revision) return
       if (this.read(DEVICE_KEY) !== saved) return this.revalidate(explicit)

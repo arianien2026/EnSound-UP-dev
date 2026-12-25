@@ -37,8 +37,8 @@ test('browser-native fetch keeps its Window receiver during device activation',a
   assert.equal(this,globalThis,'Native browser fetch requires its global receiver')
   requests.push(new URL(url).pathname)
   const body=String(url).endsWith('/access/devices')
-   ? {device_credential:'c'.repeat(43),credential_expires_at:new Date(Date.now()+60000).toISOString()}
-   : {status:'active',product_code:PRODUCT,credential_expires_at:new Date(Date.now()+60000).toISOString()}
+   ? {device_credential:'c'.repeat(43),credential_expires_at:new Date(Date.now()+30*86400000).toISOString()}
+   : {status:'active',product_code:PRODUCT,credential_expires_at:new Date(Date.now()+30*86400000).toISOString()}
   return Promise.resolve(new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}}))
  }
  try {
@@ -338,4 +338,30 @@ test('existing order amount survives browser reopening and is checked before pay
  })
  await mismatch.refreshOrder()
  assert.equal(await mismatch.checkout(),null)
+})
+
+test('near-expiry renewal persists server expiry and stale local expiry never blocks backend recovery', async()=>{
+ const store=storage(), now=Date.now(), id=crypto.randomUUID(), secret='a'.repeat(43)
+ const old=new Date(now-1000).toISOString(), near=new Date(now+86400000).toISOString(), renewed=new Date(now+30*86400000).toISOString()
+ store.setItem(DEVICE_KEY,JSON.stringify({deviceId:id,credential:secret,expiresAt:old}))
+ const paths=[]
+ const response=expiry=>new Response(JSON.stringify({status:'active',product_code:PRODUCT,credential_expires_at:expiry}),{status:200})
+ const c=client(store,async(url,init)=>{
+  paths.push(new URL(url).pathname);assert.equal(init.headers.Authorization,'Bearer '+secret)
+  assert.equal(init.headers['X-Device-Id'],id)
+  if(url.endsWith('/renew')){assert.equal(init.method,'POST');return response(renewed)}
+  return response(near)
+ })
+ await c.revalidate();assert.equal(c.state.full,true);assert.deepEqual(paths,['/access/status','/access/renew'])
+ assert.deepEqual(JSON.parse(store.getItem(DEVICE_KEY)),{deviceId:id,credential:secret,expiresAt:renewed})
+ const next=client(store,async()=>response(renewed));await next.start();assert.equal(next.state.full,true)
+})
+test('renewal refusal after valid status fails closed; temporary renewal failure preserves current verified access',async()=>{
+ const now=Date.now(), expiry=new Date(now+86400000).toISOString(), id=crypto.randomUUID()
+ const payload=JSON.stringify({status:'active',product_code:PRODUCT,credential_expires_at:expiry})
+ for(const status of [401,403,503]){
+  const store=storage();store.setItem(DEVICE_KEY,JSON.stringify({deviceId:id,credential:'a'.repeat(43),expiresAt:expiry}))
+  const c=client(store,async(url)=>url.endsWith('/renew')?new Response('{}',{status}):new Response(payload,{status:200}))
+  await c.revalidate();assert.equal(c.state.full,status===503);assert.equal(!!store.getItem(DEVICE_KEY),status===503)
+ }
 })

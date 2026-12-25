@@ -32,7 +32,7 @@ from app.database import Base
 from app.api.ecpay_return import receive_ecpay_stage_result
 from app.models import AuthorizedDevice, EmailClaimSession, EmailClaimToken, Entitlement, Order
 from app.services.email_claim import EMAIL_MIN_INTERVAL, _count_request, issue_claim_if_eligible, redeem_claim
-from app.services.device_access import DeviceLimitReached, register_device, verify_online_access
+from app.services.device_access import DeviceLimitReached, register_device, verify_online_access, renew_online_access
 from app.services.device_release import ReleaseCooldown, release_device
 from app.services.ecpay_stage import check_mac_value, get_stage_config
 from app.services.entitlement_grant import EntitlementGrantUnavailable, grant_paid_order
@@ -528,6 +528,38 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
             self.assertEqual(session.scalar(select(func.count()).select_from(EmailClaimSession).where(
                 EmailClaimSession.entitlement_id == entitlement_id,
                 EmailClaimSession.consumed_at.is_not(None))), 1)
+
+    def test_concurrent_renewal_is_idempotent_and_refund_cannot_be_reversed(self):
+        now, order_id, entitlement_id = datetime.now(timezone.utc), uuid4(), uuid4()
+        device_id, secret = uuid4(), secrets.token_urlsafe(32)
+        with self.factory.begin() as session:
+            session.add(Order(id=order_id, entitlement_email="renew-pg@example.com", product_code=PRODUCT_CODE,
+                currency="TWD", amount=199, pricing_code="regular", status="paid",
+                created_at=now, expires_at=now+timedelta(hours=2), paid_at=now, email_verified_at=now,
+                provider_order_id="ES"+order_id.hex[:18], provider_trade_no=order_id.hex[:20],
+                payment_environment="ecpay_stage", provider_payment_type="Credit_CreditCard", provider_paid_at=now))
+            session.flush()
+            session.add(Entitlement(id=entitlement_id, source_order_id=order_id, product_code=PRODUCT_CODE,
+                entitlement_email="renew-pg@example.com", status="active", activated_at=now, updated_at=now))
+            session.flush()
+            session.add(AuthorizedDevice(entitlement_id=entitlement_id, device_id=device_id,
+                credential_hash=hashlib.sha256(secret.encode()).hexdigest(), registered_at=now,
+                updated_at=now, credential_expires_at=now+timedelta(days=1)))
+        def renew():
+            with self.factory.begin() as session:
+                return renew_online_access(session, device_id, secret, now)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: renew(), range(8)))
+        self.assertTrue(all(result is not None for result in results))
+        self.assertEqual(len({result.credential_expires_at for result in results}), 1)
+        self.assertTrue(all(result.occupied == 1 for result in results))
+        with self.factory.begin() as session:
+            session.get(Order, order_id).status = "refund_pending"
+        self.assertIsNone(renew())
+        with self.factory() as session:
+            self.assertIsNone(verify_online_access(session, device_id, secret, now))
+            self.assertEqual(session.scalar(select(func.count()).select_from(AuthorizedDevice).where(
+                AuthorizedDevice.entitlement_id == entitlement_id)), 1)
 
     def test_concurrent_release_cooldown_and_registration_limit(self):
         now, order_id, entitlement_id = datetime.now(timezone.utc), uuid4(), uuid4()
