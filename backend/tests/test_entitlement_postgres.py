@@ -134,6 +134,57 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
             cls.engine.dispose()
 
 
+    def test_launch_first10_concurrency_reservation_release_and_refund(self):
+        from app.api.orders import CreateOrderRequest, create_order, pricing_quote
+        from app.api.checkout import create_stage_checkout
+        from app.services.pricing import first10_remaining
+        import json
+        now = datetime.now(timezone.utc)
+        promo_start = now - timedelta(minutes=1)
+        env = {**STAGE_ENV, "LAUNCH_PROMO_START_AT": promo_start.isoformat(),
+               "LAUNCH_PROMO_END_AT": (promo_start + timedelta(days=7)).isoformat(),
+               "LAUNCH_FIRST10_ENABLED": "1"}
+        with patch.dict(os.environ, env, clear=True), patch(
+            "app.api.orders.get_session_factory", return_value=self.factory
+        ), patch("app.api.orders.get_email_config"), patch(
+            "app.api.orders.send_verification_email"
+        ), patch("app.api.checkout.get_session_factory", return_value=self.factory):
+            def attempt(index):
+                return create_order(CreateOrderRequest(
+                    email=f"launch{index}@example.com", idempotency_key=uuid4()))
+            with ThreadPoolExecutor(max_workers=16) as pool:
+                orders = list(pool.map(attempt, range(20)))
+            self.assertEqual(sum(o.amount == 88 for o in orders), 10)
+            self.assertEqual(sum(o.amount == 99 for o in orders), 10)
+            quote = json.loads(pricing_quote().body)
+            self.assertEqual((quote["amount"], quote["first10_remaining"]), (99, 0))
+            selected = [o for o in orders if o.amount == 88]
+            unissued, issued, refunded = (o.order_id for o in selected[:3])
+            with self.factory.begin() as session:
+                session.get(Order, issued).email_verified_at = now
+            form = create_stage_checkout(issued)
+            self.assertEqual(form.fields["TotalAmount"], "88")
+            # Expire both reservations; only the never-issued one is recyclable.
+            with self.factory.begin() as session:
+                for oid in (unissued, issued):
+                    row = session.get(Order, oid)
+                    row.created_at = now - timedelta(hours=3)
+                    row.expires_at = now - timedelta(hours=1)
+                row = session.get(Order, refunded)
+                row.status = "refunded"
+            quote = json.loads(pricing_quote().body)
+            self.assertEqual((quote["amount"], quote["first10_remaining"]), (88, 1))
+            replacement = attempt(100)
+            self.assertEqual(replacement.amount, 88)
+            self.assertEqual(attempt(101).amount, 99)
+            with self.factory() as session:
+                self.assertEqual(first10_remaining(session, "ecpay_stage", now), 0)
+                self.assertEqual(first10_remaining(session, "ecpay_production", now), 10)
+            with patch.dict(os.environ, {"LAUNCH_PROMO_START_AT": (now-timedelta(days=8)).isoformat(),
+                                         "LAUNCH_PROMO_END_AT": (now-timedelta(days=1)).isoformat()}):
+                self.assertEqual(attempt(102).amount, 199)
+                self.assertEqual(json.loads(pricing_quote().body)["amount"], 199)
+
     def test_migration_constraints_and_two_concurrent_grants(self):
         inspector = inspect(self.engine)
         self.assertEqual(

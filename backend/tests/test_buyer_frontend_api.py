@@ -86,7 +86,7 @@ class BuyerHttpTests(controlled.existing.ECPayHttpChainTests):
     def test_buyer_order_status_is_minimal_and_never_proof_of_full_access(self):
         order_id, token = self.new_order()
         status = self.client.get(f'/orders/{order_id}/status')
-        self.assertEqual(status.json(), {'status': 'pending', 'email_verified': False})
+        self.assertEqual(status.json(), {'status': 'pending', 'email_verified': False, 'amount': 199, 'currency': 'TWD'})
         self.assertEqual(status.headers['cache-control'], 'no-store')
         self.assertEqual(self.client.get('/access/status').status_code, 401)
         self.assertEqual(self.client.post('/orders/verify-email', json={'token': token},

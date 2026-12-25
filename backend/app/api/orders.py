@@ -25,7 +25,7 @@ from app.services.email_verification import consume_verification_token, issue_ve
 from app.services.ecpay_stage import (
     PRODUCTION_ENVIRONMENT, STAGE_ENVIRONMENT, checkout_enabled, get_payment_config, payment_environment,
 )
-from app.services.pricing import PRODUCT_CODE, get_price
+from app.services.pricing import PRODUCT_CODE, get_order_price, public_price_quote
 
 
 router = APIRouter()
@@ -96,7 +96,7 @@ def create_order(
             if replay is not None:
                 return replay
             created_at = datetime.now(timezone.utc)
-            price = get_price(now=created_at)
+            price, created_at = get_order_price(session, environment, created_at)
             order = Order(
                 entitlement_email=str(request.email), product_code=PRODUCT_CODE,
                 amount=price.amount, currency=price.currency, pricing_code=price.pricing_code,
@@ -136,6 +136,18 @@ def create_order(
     return response
 
 
+@router.get("/pricing")
+def pricing_quote() -> Response:
+    from fastapi.responses import JSONResponse
+    try:
+        environment = payment_environment()
+        with get_session_factory()() as session:
+            quote = public_price_quote(session, environment, datetime.now(timezone.utc))
+        return JSONResponse(quote, headers={"Cache-Control": "no-store"})
+    except (SQLAlchemyError, RuntimeError, ValueError):
+        raise HTTPException(status_code=503, detail="Pricing unavailable") from None
+
+
 @router.get("/orders/{order_id}/status")
 def order_status(order_id: UUID) -> Response:
     from fastapi.responses import JSONResponse
@@ -148,7 +160,8 @@ def order_status(order_id: UUID) -> Response:
             now = datetime.now(timezone.utc)
             expiry = order.expires_at if order.expires_at.tzinfo else order.expires_at.replace(tzinfo=timezone.utc)
             status = "expired" if order.status == "pending" and expiry <= now else order.status
-            return JSONResponse({"status": status, "email_verified": order.email_verified_at is not None},
+            return JSONResponse({"status": status, "email_verified": order.email_verified_at is not None,
+                                 "amount": order.amount, "currency": order.currency},
                                 headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     except (SQLAlchemyError, RuntimeError, ValueError):
         raise HTTPException(status_code=503, detail="Order status unavailable") from None

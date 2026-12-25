@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BuyerClient, STAGE, PRODUCTION, type PaymentMode, type DeviceLimitNotice } from './BuyerClient.js'
+import { BuyerClient, STAGE, PRODUCTION, type PaymentMode, type DeviceLimitNotice, type PriceQuote } from './BuyerClient.js'
 export const messages: Record<string, [string, string]> = {
   free: ['目前使用免費版。已購買者可要求啟用信。', 'Free access. Already purchased? Request an access email.'],
   device_missing: ['此瀏覽器沒有可驗證的裝置憑證。已付款者可用原購買信箱要求啟用信。', 'No device credential was found in this browser. Already paid? Request an access email using your purchase email.'],
@@ -47,6 +47,17 @@ export function DeviceLimitAlert({ notice, onManage, onDismiss }: {
 }
 export function BuyerPanel({ client }: { client: BuyerClient }) {
   const [state, setState] = useState(client.state)
+  const [quote, setQuote] = useState<PriceQuote | null>(null)
+  const quoteSequence = useRef(0)
+  const refreshQuote = () => {
+    const sequence = ++quoteSequence.current
+    void client.priceQuote().then(q => { if (sequence === quoteSequence.current) setQuote(q) })
+  }
+  useEffect(() => {
+    refreshQuote()
+    const timer = setInterval(refreshQuote, 30000)
+    return () => { ++quoteSequence.current; clearInterval(timer) }
+  }, [client])
   const releaseButton = useRef<HTMLButtonElement>(null)
   const emailInput = useRef<HTMLInputElement>(null)
   const [checkoutError, setCheckoutError] = useState(false)
@@ -84,11 +95,20 @@ export function BuyerPanel({ client }: { client: BuyerClient }) {
     </button>
     <p>使用原購買信箱開啟釋放信，依註冊時間及代碼選擇要釋放的裝置。釋放會立即停用該裝置，每份授權每 30 天可釋放一次。<br />
       Use the purchase email to open the release link. Match the device by registration time and code. Releasing it disables that device immediately. Each license allows one release per 30 days.</p>
+    <div aria-label="目前價格 / Current price">
+      {quote ? <>
+        <p><strong>{quote.amount === 199 ? '正式售價 / Regular price' : '🌻 新作上市限定 / Launch offer'}：NT${quote.amount}</strong></p>
+        {quote.ends_at && <p>限時 7 天優惠 NT$99，截止 / Seven-day NT$99 offer until {new Date(quote.ends_at).toLocaleString(undefined, {timeZoneName: 'short'})}</p>}
+        {quote.first10_remaining !== null && <p>🎁 前 10 個優惠名額 NT$88 · 目前可預約 {quote.first10_remaining}/10 / First 10 offer slots NT$88 · Currently available {quote.first10_remaining}/10</p>}
+        {quote.first10_remaining !== null && <p>名額依有效訂單保留；未取得付款表單的逾期訂單會釋出。已發出付款表單或已付款的名額不再釋出。 / Slots are reserved by valid orders. Expired orders without an issued payment form release their slot; issued forms and paid orders do not.</p>}
+        <p>價格及名額可能變動，請在付款前確認實際訂單金額。 / Price and availability may change; confirm the order total before payment.</p>
+      </> : <p role="status">正在取得價格或目前無法取得報價，請稍後重試。 / Loading price or quote unavailable. Please retry.</p>}
+    </div>
     <label>再次確認 Email / Confirm email<input type="email" autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
-    <button type="button" disabled={state.busy || !email || email !== confirmation} onClick={() => { setCheckoutError(false); void client.createOrder(email, confirmation) }}>建立訂單並寄驗證信 / Create order</button>
+    <button type="button" disabled={state.busy || !quote || !email || email !== confirmation} onClick={() => { setCheckoutError(false); void client.createOrder(email, confirmation).then(refreshQuote) }}>建立訂單並寄驗證信 / Create order</button>
     {state.amount !== null && <p>後端訂單金額 / Order total: NT${state.amount}</p>}
     {state.orderId && <><button type="button" disabled={state.busy} onClick={() => { setCheckoutError(false); void client.refreshOrder() }}>確認 Email／付款狀態 / Check status</button>
-      <button type="button" disabled={state.busy || !state.emailVerified || state.orderStatus !== 'pending'} onClick={async () => {
+      <button type="button" disabled={state.busy || !state.emailVerified || state.amount === null || state.orderStatus !== 'pending'} onClick={async () => {
         setCheckoutError(false)
         const data = await client.checkout()
         if (data) {

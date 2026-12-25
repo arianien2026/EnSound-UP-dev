@@ -20,6 +20,7 @@ from app.services.ecpay_stage import (
     merchant_trade_no,
 )
 from app.services.email_verification import is_payment_eligible
+from app.services.pricing import FIRST10_PRICE, lock_first10
 
 
 router = APIRouter()
@@ -56,6 +57,8 @@ def create_stage_checkout(
                     select(Order).where(Order.id == order_id).with_for_update()
                 ).scalar_one_or_none()
                 now = datetime.now(timezone.utc)
+                if order is not None and order.amount == FIRST10_PRICE.amount and order.pricing_code == FIRST10_PRICE.pricing_code:
+                    now = lock_first10(session)
                 if (not is_payment_eligible(order, now)
                         or (order.payment_environment or STAGE_ENVIRONMENT) != config.environment
                         or order.checkout_merchant_id not in (None, config.merchant_id)):

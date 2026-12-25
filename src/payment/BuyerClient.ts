@@ -1,6 +1,7 @@
 export const PRODUCT = 'ensound_up_web_full_access'
 export const STAGE = 'https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5'
 export const PRODUCTION = 'https://payment.ecpay.com.tw/Cashier/AioCheckOut/V5'
+export type PriceQuote = { amount: 88 | 99 | 199; currency: "TWD"; first10_remaining: number | null; ends_at: string | null }
 export type PaymentMode = 'stage' | 'production'
 export const DEVICE_KEY = 'ensound-dev-device-v1'
 const ORDER_KEY = 'ensound-dev-pending-order-v1'
@@ -169,6 +170,18 @@ export class BuyerClient {
       this.update({ full: false, deviceManagement: null, message: error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable' })
     }
   }
+  async priceQuote(): Promise<PriceQuote | null> {
+    try {
+      const q = await this.request('/pricing')
+      const count = q.first10_remaining
+      if (![88, 99, 199].includes(q.amount) || q.currency !== 'TWD' ||
+          !(count === null || (Number.isInteger(count) && count >= 0 && count <= 10)) ||
+          (q.amount === 88 && !(count > 0)) || (q.amount === 99 && count !== null && count !== 0) ||
+          (q.amount === 199 ? q.ends_at !== null || count !== null :
+            typeof q.ends_at !== 'string' || !Number.isFinite(Date.parse(q.ends_at)))) return null
+      return q
+    } catch { return null }
+  }
   async createOrder(email: string, confirmation: string) {
     if (this.state.busy) return
     if (!email.trim() || email.trim() !== confirmation.trim()) { this.update({ message: 'email_mismatch' }); return }
@@ -189,16 +202,17 @@ export class BuyerClient {
       const data = await this.request('/orders/' + this.state.orderId + '/status')
       if (typeof data.email_verified !== 'boolean' || !['pending', 'expired', 'paid', 'refund_pending', 'refunded', 'cancelled'].includes(data.status)) throw new Error()
       this.update({ emailVerified: data.email_verified, orderStatus: data.status,
+        amount: [88, 99, 199].includes(data.amount) && data.currency === 'TWD' ? data.amount : null,
         ...(this.state.full || !['free', 'verify_email', 'ready_checkout', 'pending', 'paid_claim', 'order_closed'].includes(this.state.message) ? {} : { message: data.status === 'paid' ? 'paid_claim' : data.email_verified && data.status === 'pending' ? 'ready_checkout' : data.status === 'pending' ? 'verify_email' : 'order_closed' }) })
     } catch { if (!this.state.full && ['free', 'verify_email', 'ready_checkout', 'pending', 'paid_claim', 'order_closed'].includes(this.state.message)) this.update({ message: 'unavailable' }) }
   }
   async checkout(): Promise<{ checkout_url: string; fields: Record<string, string> } | null> {
-    if (this.state.busy || !this.state.orderId) return null
+    if (this.state.busy || !this.state.orderId || this.state.amount === null) return null
     this.update({ busy: true })
     try {
       const data = await this.request('/orders/' + this.state.orderId + '/checkout', {})
       if (data.checkout_url !== (this.paymentMode === 'production' ? PRODUCTION : STAGE) || !data.fields || Object.values(data.fields).some(v => typeof v !== 'string') ||
-          data.fields.MerchantTradeNo === undefined || data.fields.CheckMacValue === undefined || 'HashKey' in data.fields || 'HashIV' in data.fields) throw new Error()
+          data.fields.TotalAmount !== String(this.state.amount) || data.fields.MerchantTradeNo === undefined || data.fields.CheckMacValue === undefined || 'HashKey' in data.fields || 'HashIV' in data.fields) throw new Error()
       // Checkout is only navigation; it never changes verified access.
       this.update({ message: 'pending' })
       return data

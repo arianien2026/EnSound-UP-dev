@@ -304,3 +304,38 @@ test('verified device panel renders backend counts and hides them without access
  panel = renderToStaticMarkup(React.createElement(BuyerPanel, {client: c}))
  assert.doesNotMatch(panel, /Used 1\/3/)
 })
+
+test('launch quote validates price, currency, slot count, and availability',async()=>{
+ const end=new Date(Date.now()+60000).toISOString()
+ const c=client(storage(),()=>Promise.resolve(new Response(JSON.stringify(quote),{status:200})))
+ let quote={amount:88,currency:'TWD',first10_remaining:10,ends_at:end}
+ assert.deepEqual(await c.priceQuote(),quote)
+ quote={...quote,amount:99,first10_remaining:0}
+ assert.equal((await c.priceQuote()).amount,99)
+ quote={...quote,amount:199,first10_remaining:null,ends_at:null}
+ assert.equal((await c.priceQuote()).amount,199)
+ quote={...quote,amount:88}
+ assert.equal(await c.priceQuote(),null)
+ quote={amount:88,currency:'USD',first10_remaining:10,ends_at:end}
+ assert.equal(await c.priceQuote(),null)
+})
+test('existing order amount survives browser reopening and is checked before payment',async()=>{
+ const store=storage(), original=client(store)
+ await original.createOrder(email,email)
+ const reopened=client(store)
+ await reopened.refreshOrder()
+ assert.equal(reopened.state.amount,original.state.amount)
+ const {token}=await fixture('email')
+ assert.equal((await api('/orders/verify-email',{token})).status,200)
+ await reopened.refreshOrder()
+ assert.equal((await reopened.checkout()).fields.TotalAmount,String(original.state.amount))
+ const mismatch=client(store,async(url,init)=>{
+  const r=await localFetch(url,init)
+  if(!String(url).endsWith('/checkout')) return r
+  const result=await r.json()
+  result.fields.TotalAmount='88'
+  return new Response(JSON.stringify(result),{status:r.status})
+ })
+ await mismatch.refreshOrder()
+ assert.equal(await mismatch.checkout(),null)
+})
