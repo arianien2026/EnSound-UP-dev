@@ -2511,7 +2511,7 @@ if (chooseQuestion >= 5) {
                 setConsonantAnswer(null)
                 setConsonantPhase('challenge')
               }}>{t('開始挑戰 →', 'Start Challenge →')}</button>
-              <button className="secondary-test-button" onClick={() => { setConsonantTestQuestions([]); setPaywallReason(null); setScreen('consonantTest') }}>{t('子音綜合測驗 · 10 題 →', 'Consonant Comprehensive Test · 10 →')}</button>
+              <button className="secondary-test-button consonant-test-cta" onClick={() => { setConsonantTestQuestions([]); setPaywallReason(null); setScreen('consonantTest') }}>{t('子音綜合測驗 · 10 題 →', 'Consonant Comprehensive Test · 10 →')}</button>
               {(paywallReason === 'repeat' || paywallReason === 'questions') && renderPaywall()}
             </>
           ) : consonantPhase === 'challenge' ? (
