@@ -31,92 +31,177 @@ export function submitCheckout(data: { checkout_url: string; fields: Record<stri
   doc.body.appendChild(form)
   try { form.submit() } finally { form.remove() }
 }
-export function DeviceLimitAlert({ notice, onManage, onDismiss }: {
-  notice: DeviceLimitNotice; onManage: () => void; onDismiss: () => void
+type View = 'home' | 'purchase' | 'activate' | 'devices'
+
+export function DeviceLimitAlert({ notice, onManage, onDismiss, isZh = true }: {
+  notice: DeviceLimitNotice; onManage: () => void; onDismiss: () => void; isZh?: boolean
 }) {
+  const t = (zh: string, en: string) => isZh ? zh : en
   return <aside className="device-limit-alert" role="alert">
-    <strong>裝置名額已滿 / Device limit reached</strong>
-    <p>此瀏覽器未啟用，仍為免費版。 / This browser was not activated and remains on Free.</p>
-    {notice.capacity && <p>上次申請時已使用 / Used at last attempt <strong>{notice.capacity.occupied}/{notice.capacity.limit}</strong><br />
-      當時既有付費資格仍有效。 / Your paid entitlement was still active at the time of the request.</p>}
+    <strong>{t('裝置名額已滿', 'Device limit reached')}</strong>
+    <p>{t('此瀏覽器尚未啟用。請移除一個不再使用的裝置，再重新啟用。', 'This browser is not activated. Remove an unused device, then try activating again.')}</p>
+    {notice.capacity && <p>{t('上次申請時已使用', 'Used at last attempt')} <strong>{notice.capacity.occupied}/{notice.capacity.limit}</strong> · {t('當時付費資格仍有效。', 'Your paid access was active at that time.')}</p>}
     <div className="device-limit-actions">
-      <button type="button" onClick={onManage}>管理裝置 / Manage devices</button>
-      <button type="button" onClick={onDismiss}>關閉此提示 / Dismiss notice</button>
+      <button type="button" onClick={onManage}>{t('管理裝置', 'Manage devices')}</button>
+      <button type="button" onClick={onDismiss}>{t('關閉提示', 'Dismiss notice')}</button>
     </div>
   </aside>
 }
-export function BuyerPanel({ client }: { client: BuyerClient }) {
+
+export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClient; isZh?: boolean; onClose?: () => void }) {
+  const t = (zh: string, en: string) => isZh ? zh : en
   const [state, setState] = useState(client.state)
+  const [view, setView] = useState<View>(() => client.state.deviceLimit ? 'devices' :
+    client.state.orderId ? 'purchase' : 'home')
   const [quote, setQuote] = useState<PriceQuote | null>(null)
   const quoteSequence = useRef(0)
   const refreshQuote = () => {
     const sequence = ++quoteSequence.current
     void client.priceQuote().then(q => { if (sequence === quoteSequence.current) setQuote(q) })
   }
+  const [checkoutError, setCheckoutError] = useState(false)
+  const [email, setEmail] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [releaseOpen, setReleaseOpen] = useState(false)
+  const [lastAction, setLastAction] = useState<'purchase' | 'activate' | 'devices' | 'recheck' | null>(null)
+  useEffect(() => { setState(client.state); return client.subscribe(() => setState(client.state)) }, [client])
+  const checking = !state.full && state.message === 'checking'
+  const current: View = state.full ? 'devices' : state.deviceLimit ? 'devices' :
+    view === 'purchase' && state.orderStatus === 'paid' ? 'activate' : view
+  const showQuote = !checking && current === 'purchase'
   useEffect(() => {
+    if (!showQuote) return
     refreshQuote()
     const timer = setInterval(refreshQuote, 30000)
     return () => { ++quoteSequence.current; clearInterval(timer) }
-  }, [client])
-  const releaseButton = useRef<HTMLButtonElement>(null)
-  const emailInput = useRef<HTMLInputElement>(null)
-  const [checkoutError, setCheckoutError] = useState(false)
-  const [email, setEmail] = useState(''); const [confirmation, setConfirmation] = useState('')
-  useEffect(() => { setState(client.state); return client.subscribe(() => setState(client.state)) }, [client])
-  const msg = checkoutError ? messages.unavailable : client.paymentMode === 'production' && state.message === 'ready_checkout'
-    ? ['Email 已驗證，可前往綠界結帳。', 'Email verified. ECPay checkout is available.']
-    : messages[state.message] || messages.unavailable
+  }, [client, showQuote])
+  const navigate = (next: View) => {
+    setCheckoutError(false); setReleaseOpen(false); setLastAction(null); setView(next)
+  }
+  const recheck = () => { setLastAction('recheck'); setCheckoutError(false); void client.revalidate(true) }
+  const release = () => { setLastAction('devices'); setCheckoutError(false); void client.requestDeviceReleaseEmail(email) }
+  const claim = () => { setLastAction('activate'); setCheckoutError(false); void client.claimEmail(email) }
+  const msg = checkoutError ? messages.unavailable : client.paymentMode === 'production' && state.message === 'ready_checkout' ? ['Email 已驗證，可前往綠界付款。', 'Email verified. ECPay checkout is available.'] : messages[state.message] || messages.unavailable
   const devices = state.full ? state.deviceManagement : null
   const releaseTime = devices?.release_available_at
-    ? new Date(devices.release_available_at).toLocaleString(undefined, { timeZoneName: 'short' }) : null
-  return <section className="buyer-panel" aria-label="購買與啟用 / Purchase and access">
-    <h3>購買與啟用 / Purchase and access</h3>
-    {state.deviceLimit && <DeviceLimitAlert notice={state.deviceLimit}
-      onDismiss={() => client.dismissDeviceLimit()}
-      onManage={() => (email.trim() ? releaseButton.current : emailInput.current)?.focus()} />}
-    {client.paymentMode === 'stage' && <p>Development · ECPay Stage（測試付款）</p>}
-    <p>完整版需連線驗證及使用。<br />Full Access requires an internet connection.</p>
-    <p role="status" aria-live="polite">{msg[0]}<br />{msg[1]}</p>
-    <p>一次購買可授權 3 個瀏覽器環境。Chrome、Edge 與不同瀏覽器設定檔各占一個名額。請固定使用同一設定檔。清除網站資料可能需要重新啟用，舊名額仍占用。<br />
-      One purchase covers three browser environments. Chrome, Edge, and separate browser profiles each use a slot. Use the same profile. Clearing site data can require reactivation while the old slot stays occupied.</p>
-    {devices ? <div aria-label="裝置授權 / Device authorization">
-      <p>已使用 / Used {devices.occupied}/{devices.limit} · 剩餘 / Remaining {devices.remaining}</p>
-      <p>目前瀏覽器代碼 / Current browser code <code>{devices.browser_code}</code></p>
-      <p>{devices.release_available
-        ? '30 天冷卻已結束，可以釋放裝置。 / No release cooldown is active.'
-        : `30 天冷卻中，可再次釋放時間：${releaseTime} / Release cooldown until ${releaseTime}`}</p>
-    </div> : state.full && <p>目前無法顯示裝置名額，請重查。 / Device information is unavailable. Recheck this device.</p>}
-    <label>Email<input ref={emailInput} type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
-    <p>已付款？輸入購買時的 Email 並要求啟用信，再用此瀏覽器開啟信中連結。<br />
-      Already paid? Enter your purchase email, request an access email, and open the link in this browser.</p>
-    <button type="button" disabled={state.busy || !email} onClick={() => { setCheckoutError(false); void client.claimEmail(email) }}>要求啟用信 / Request access email</button>
-    <button ref={releaseButton} type="button" disabled={state.busy || !email.trim()} onClick={() => { setCheckoutError(false); void client.requestDeviceReleaseEmail(email) }}>
-      要求裝置釋放信 / Request device release email
-    </button>
-    <p>使用原購買信箱開啟釋放信，依註冊時間及代碼選擇要釋放的裝置。釋放會立即停用該裝置，每份授權每 30 天可釋放一次。<br />
-      Use the purchase email to open the release link. Match the device by registration time and code. Releasing it disables that device immediately. Each license allows one release per 30 days.</p>
-    <div aria-label="目前價格 / Current price">
-      {quote ? <>
-        <p><strong>{quote.amount === 199 ? '正式售價 / Regular price' : '🌻 新作上市限定 / Launch offer'}：NT${quote.amount}</strong></p>
-        {quote.ends_at && <p>限時 7 天優惠 NT$99，截止 / Seven-day NT$99 offer until {new Date(quote.ends_at).toLocaleString(undefined, {timeZoneName: 'short'})}</p>}
-        {quote.first10_remaining !== null && <p>🎁 前 10 個優惠名額 NT$88 · 目前可預約 {quote.first10_remaining}/10 / First 10 offer slots NT$88 · Currently available {quote.first10_remaining}/10</p>}
-        {quote.first10_remaining !== null && <p>名額依有效訂單保留；未取得付款表單的逾期訂單會釋出。已發出付款表單或已付款的名額不再釋出。 / Slots are reserved by valid orders. Expired orders without an issued payment form release their slot; issued forms and paid orders do not.</p>}
-        <p>價格及名額可能變動，請在付款前確認實際訂單金額。 / Price and availability may change; confirm the order total before payment.</p>
-      </> : <p role="status">正在取得價格或目前無法取得報價，請稍後重試。 / Loading price or quote unavailable. Please retry.</p>}
-    </div>
-    <label>再次確認 Email / Confirm email<input type="email" autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
-    <button type="button" disabled={state.busy || !quote || !email || email !== confirmation} onClick={() => { setCheckoutError(false); void client.createOrder(email, confirmation).then(refreshQuote) }}>建立訂單並寄驗證信 / Create order</button>
-    {state.amount !== null && <p>後端訂單金額 / Order total: NT${state.amount}</p>}
-    {state.orderId && <><button type="button" disabled={state.busy} onClick={() => { setCheckoutError(false); void client.refreshOrder() }}>確認 Email／付款狀態 / Check status</button>
-      <button type="button" disabled={state.busy || !state.emailVerified || state.amount === null || state.orderStatus !== 'pending'} onClick={async () => {
-        setCheckoutError(false)
-        const data = await client.checkout()
-        if (data) {
-          try { submitCheckout(data, document, client.paymentMode) }
-          catch { setCheckoutError(true) }
-        }
-      }}>{client.paymentMode === 'production' ? '綠界結帳 / ECPay checkout' : '綠界測試結帳 / ECPay Stage checkout'}</button></>}
-    <button type="button" disabled={state.busy} onClick={() => { setCheckoutError(false); void client.revalidate(true) }}>重新驗證此裝置 / Recheck this device</button>
-    <p>付款返回頁面不會自動授權；啟用信需在 15 分鐘內使用。<br />Returning from checkout does not grant access. Use access email within 15 minutes.</p>
+    ? new Date(devices.release_available_at).toLocaleString(isZh ? 'zh-TW' : 'en', { timeZoneName: 'short' }) : null
+  const emailField = (label: string) => <label>{label}<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
+  const status = (zh: string, en: string) => <p className="buyer-status" role="status" aria-live="polite">{t(zh,en)}</p>
+  const rules = <details className="buyer-details">
+    <summary>{t('裝置與啟用說明', 'Device and activation help')}</summary>
+    <p>{t('一次購買可在 3 個瀏覽器環境使用。Chrome、Edge、Safari 或不同瀏覽器設定檔各占一個名額。請使用一般模式及相同設定檔；清除網站資料可能需要重新啟用，舊名額仍占用。',
+      'One purchase covers three browser environments. Chrome, Edge, Safari and separate browser profiles each use a slot. Use the same regular browser profile; clearing site data may require reactivation while the old slot remains occupied.')}</p>
+    <p>{t('完整版需要網路連線。每份授權每 30 天可移除一個裝置，移除後該裝置立即停用。', 'Full Access requires internet. Each license allows one release per 30 days; removing a device disables it immediately.')}</p>
+  </details>
+  const existingOrder = Boolean(state.orderId && !['expired','cancelled'].includes(state.orderStatus))
+  const refund = ['refund_pending','refunded'].includes(state.orderStatus)
+  const canPay = !state.busy && state.emailVerified && state.amount !== null && state.orderStatus === 'pending'
+  return <section className="buyer-panel" data-buyer-view={checking ? 'checking' : current} aria-label={t('購買與啟用', 'Purchase and access')}>
+    {client.paymentMode === 'stage' && <p className="buyer-stage">Development · {t('綠界測試付款', 'ECPay Stage')}</p>}
+    {checking ? <>
+      <h3>{t('正在驗證完整版授權…', 'Verifying Full Access…')}</h3>
+      {status('請稍候，首次連線可能需要較長時間。無需再次購買。', 'Please wait. The first connection may take longer. Do not purchase again.')}
+    </> : <>
+      {current !== 'home' && !state.full && !state.deviceLimit && <button className="buyer-back" type="button" disabled={state.busy} onClick={() => navigate('home')}>{t('← 返回服務選單', '← Back to services')}</button>}
+      {state.deviceLimit && <DeviceLimitAlert notice={state.deviceLimit} isZh={isZh}
+        onDismiss={() => { client.dismissDeviceLimit(); navigate('devices') }}
+        onManage={() => { navigate('devices'); setReleaseOpen(true) }} />}
+      {current === 'home' && <>
+        <h3>{t('EnSound UP 完整版','EnSound UP Full Access')}</h3>
+        {status(state.message === 'unavailable' ? '暫時無法驗證。已購買者請先重新驗證，不需重新購買。' : msg[0],
+          state.message === 'unavailable' ? 'Access is temporarily unavailable. If you purchased already, recheck instead of buying again.' : msg[1])}
+        <button className="buyer-choice buyer-purple" type="button" disabled={state.busy} onClick={() => navigate('purchase')}>
+          <strong>{existingOrder ? t('繼續既有訂單','Continue existing order') : t('第一次購買','First-time purchase')}</strong>
+          <span>{t('購買並解鎖所有課程','Unlock all courses')}</span>
+        </button>
+        <button className="buyer-choice buyer-blue" type="button" disabled={state.busy} onClick={() => navigate('activate')}>
+          <strong>{t('我已購買，啟用完整版','Already purchased? Activate Full Access')}</strong>
+          <span>{t('換手機、換電腦或重新啟用','New phone, computer or reactivation')}</span>
+        </button>
+        <button className="buyer-choice" type="button" disabled={state.busy} onClick={() => navigate('devices')}>
+          <strong>{t('管理我的裝置','Manage my devices')}</strong>
+          <span>{t('查看名額或移除舊裝置','Check slots or remove an unused device')}</span>
+        </button>
+        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證此裝置','Recheck this device')}</button>
+      </>}
+      {current === 'purchase' && <>
+        <h3>{t('購買完整版','Purchase Full Access')}</h3>
+        <p>{t('一次購買，完整挑戰、測驗、計分結果與無限 Repeat，最多 3 個瀏覽器環境。','One-time purchase: full challenges, tests, scores and unlimited Repeat, for up to three browser environments.')}</p>
+        <div className="buyer-price">
+          {quote ? <>
+            <strong>{quote.amount === 199 ? t('正式售價','Regular price') : t('🌻 新作上市限定','🌻 Launch offer')}: NT${quote.amount}</strong>
+            {quote.ends_at && <p>{t('限時 7 天優惠 NT$99，截止','Seven-day NT$99 offer until')} {new Date(quote.ends_at).toLocaleString(isZh?'zh-TW':'en',{timeZoneName:'short'})}</p>}
+            {quote.first10_remaining !== null && <>
+              <p>{t('🎁 前 10 名限定 NT$88 · 目前可預約','🎁 First 10 slots NT$88 · Available')} {quote.first10_remaining}/10</p>
+              <details className="buyer-details"><summary>{t('優惠名額規則','Offer slot rules')}</summary><p>{t('有效訂單保留名額；未取得付款表單的逾期訂單會釋出。已發出付款表單或已付款的名額不再釋出。','Valid orders reserve slots. Expired orders without issued payment forms release them; issued forms and paid orders do not.')}</p></details>
+            </>}
+          </> : status('正在取得價格或暫時無法取得報價。','Loading price or quote unavailable.')}
+          <p>{t('價格可能變動，付款前請確認實際訂單金額。','Prices may change. Confirm your order total before paying.')}</p>
+        </div>
+        {lastAction === 'purchase' && (checkoutError || ['unavailable','email_mismatch'].includes(state.message)) && status(msg[0],msg[1])}
+        <p className="buyer-policy">{t('綠界線上付款。購買後 7 日內可聯絡客服提出退款申請；退款申請登記後暫停完整版使用。','Online payment by ECPay. Contact support within 7 days of purchase to request a refund. Access is suspended when the request is recorded.')}</p>
+        {!existingOrder ? <>
+          {emailField(t('購買信箱','Purchase email'))}
+          <label>{t('再次確認 Email','Confirm email')}<input type="email" autoComplete="off" value={confirmation} onChange={e=>setConfirmation(e.target.value)} /></label>
+          <button className="buyer-primary buyer-purple" type="button" disabled={state.busy || !quote || !email.trim() || email.trim() !== confirmation.trim()} onClick={()=>{setLastAction('purchase');setCheckoutError(false);void client.createOrder(email,confirmation).then(refreshQuote)}}>{t('建立訂單並寄驗證信','Create order and send verification email')}</button>
+        </> : <>
+          {state.amount !== null && <p className="buyer-order-total">{t('訂單金額','Order total')}: <strong>NT${state.amount}</strong></p>}
+          {refund ? status(state.orderStatus === 'refund_pending' ? '退款處理中，完整版暫停使用。' : '此訂單已退款。', state.orderStatus === 'refund_pending' ? 'Refund pending. Full Access is suspended.' : 'This order has been refunded.') :
+            canPay ? <button className="buyer-primary buyer-purple" type="button" onClick={async()=>{
+              setLastAction('purchase');setCheckoutError(false);const data=await client.checkout()
+              if(data){try{submitCheckout(data,document,client.paymentMode)}catch{setCheckoutError(true)}}
+            }}>{client.paymentMode==='production'?t('前往綠界付款','Pay with ECPay'):t('前往綠界測試付款','Pay with ECPay Stage')}</button> :
+            <p>{state.orderStatus === 'pending' && !state.emailVerified ? t('請開啟信箱中的驗證信，再按下方按鈕。','Open the verification email, then use the button below.') : t('請確認目前訂單狀態後再繼續。','Check the current order status before continuing.')}</p>}
+          <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>{setLastAction('purchase');setCheckoutError(false);void client.refreshOrder()}}>{t('確認驗證／付款狀態','Check verification / payment status')}</button>
+        </>}
+        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>navigate('activate')}>{t('已經付過款？啟用完整版','Already paid? Activate Full Access')}</button>
+      </>}
+      {current === 'activate' && <>
+        <h3>{t('啟用此瀏覽器','Activate this browser')}</h3>
+        {(lastAction === 'activate' || lastAction === 'recheck') && ['claim_sent','unavailable','device_missing','denied','link_expired','expired'].includes(state.message) ? status(msg[0],msg[1]) :
+          state.orderStatus === 'paid' ? status('已確認付款，請完成下方啟用步驟。','Payment confirmed. Complete activation below.') :
+          state.message === 'link_expired' ? status('啟用連結已失效，請重新索取啟用信。','The access link has expired. Request a new email.') : null}
+        <ol className="buyer-steps">
+          <li>{t('輸入原購買信箱，索取啟用信。','Enter your purchase email and request an access email.')}</li>
+          <li>{t('在此瀏覽器的一般模式打開信中連結，15 分鐘內確認啟用。','Open the link in this same regular browser and confirm within 15 minutes.')}</li>
+          <li>{t('看到藍色「管理完整版」按鈕，即可開始完整版。','When the blue Full Access button appears, start learning.')}</li>
+        </ol>
+        {refund && status(state.orderStatus==='refund_pending'?'此瀏覽器記錄的訂單正在退款，該訂單目前無法啟用。':'此瀏覽器記錄的訂單已退款，該訂單無法啟用。',state.orderStatus==='refund_pending'?'The order saved in this browser is pending refund and cannot be activated.':'The order saved in this browser was refunded and cannot be activated.')}
+        {emailField(t('原購買信箱','Purchase email'))}
+        <button className="buyer-primary buyer-blue" type="button" disabled={state.busy || !email.trim()} onClick={claim}>{t('寄送啟用信','Send access email')}</button>
+        <p className="buyer-note">{t('已付款不需要再買一次。若沒收到信，先檢查垃圾郵件；重寄至少間隔 10 分鐘。','No need to pay twice. Check spam if the email is missing; wait at least 10 minutes before resending.')}</p>
+        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證此裝置','Recheck this device')}</button>
+        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>navigate('devices')}>{t('管理裝置名額','Manage device slots')}</button>
+      </>}
+      {current === 'devices' && <>
+        <h3>{t('管理我的裝置','Manage my devices')}</h3>
+        {state.full ? <>
+          <div className="buyer-full-banner">✓ {t('完整版已啟用','Full Access active')}</div>
+          {devices ? <div className="buyer-capacity">
+            <p>{t('已使用','Used')} <strong>{devices.occupied}/{devices.limit}</strong> · {t('剩餘','Remaining')} {devices.remaining}</p>
+            <p>{t('目前瀏覽器代碼','Current browser code')} <code>{devices.browser_code}</code></p>
+            <p>{devices.release_available?t('目前可移除一個舊裝置。','You can remove one unused device.') : t('下次可移除時間：','Next release available: ')+releaseTime}</p>
+          </div> : status('暫時無法取得裝置名額，請重新驗證。','Device information unavailable. Please recheck.')}
+          {onClose && <button className="buyer-primary buyer-blue" type="button" onClick={onClose}>{t('開始完整版練習','Start Full Access practice')}</button>}
+        </> : <>
+          {!state.deviceLimit && status('尚未在此瀏覽器啟用。可透過原購買信箱管理名額。','This browser is not activated. Manage slots using your purchase email.')}
+          {!state.deviceLimit && <button className="buyer-primary buyer-blue" type="button" disabled={state.busy} onClick={()=>navigate('activate')}>{t('啟用此瀏覽器','Activate this browser')}</button>}
+        </>}
+        {(!state.full || devices?.release_available || !devices) &&
+          <button className="buyer-secondary" type="button" disabled={state.busy} aria-expanded={releaseOpen} onClick={()=>setReleaseOpen(!releaseOpen)}>{t('移除不再使用的裝置','Remove an unused device')}</button>}
+        {releaseOpen && (!state.full || devices?.release_available || !devices) && <div className="buyer-release">
+          <p>{t('用原購買信箱取得管理連結，在信中比對裝置代碼及登記時間，再選擇要移除的裝置。寄信不會直接移除裝置。','Request a management link using your purchase email. Match the device code and registration time before selecting a device. Sending email does not remove a device.')}</p>
+          <p>{t('移除後該裝置立即停用，每份授權每 30 天可移除一次。','Removal disables that device immediately; one release per 30 days per license.')}</p>
+          {emailField(t('原購買信箱','Purchase email'))}
+          <button className="buyer-primary buyer-purple" type="button" disabled={state.busy || !email.trim()} onClick={release}>{t('寄送裝置管理信','Send device management email')}</button>
+        </div>}
+        {state.deviceLimit && <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>{client.dismissDeviceLimit();navigate('activate')}}>{t('已移除舊裝置？重新啟用','Removed an unused device? Activate again')}</button>}
+        {lastAction === 'devices' && state.message === 'release_requested' && status('若符合條件，系統會寄出裝置管理信。','If eligible, you will receive a device management email.')}
+        {lastAction === 'devices' && state.message === 'release_unavailable' && status('暫時無法寄送裝置管理信，請稍後再試。','Device management email is temporarily unavailable. Please try again later.')}
+        {lastAction === 'recheck' && state.message === 'unavailable' && status(msg[0],msg[1])}
+        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證此裝置','Recheck this device')}</button>
+      </>}
+      {rules}
+    </>}
   </section>
 }

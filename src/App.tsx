@@ -366,6 +366,12 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
   const [showVowelBasicsTranslations, setShowVowelBasicsTranslations] = useState(false)
   const isZh = uiLang === 'zh-TW'
   const t = (zh: string, en: string) => (isZh ? zh : en)
+  // Presentation only: FULL styling is derived from verified buyer state.
+  const accessButtonState = isFull ? 'full' : buyer.client?.state.message === 'checking' ? 'checking' : 'free'
+  const accessButtonLabel = accessButtonState === 'full'
+    ? t('✓ 管理完整版', '✓ Manage Full Access')
+    : accessButtonState === 'checking' ? t('正在驗證授權…', 'Verifying access…') : t('解鎖完整版', 'Unlock Full')
+
 
   function VowelWordMeaning({ word, inline = false }: { word: string; inline?: boolean }) {
     if (!isZh) return null
@@ -1005,10 +1011,10 @@ function nextChallengeQuestion() {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -1241,55 +1247,7 @@ function nextChallengeQuestion() {
               ×
             </button>
           </div>
-          <p className="eyebrow" style={{ marginBottom: '6px' }}>
-            {t('EnSound UP Web 完整版', 'EnSound UP Web Full')}
-          </p>
-          <h2 style={{ margin: '0 0 12px' }}>
-            {t('英文發音與母音辨識練習工具', 'English pronunciation and vowel listening practice')}
-          </h2>
-          <p style={{ margin: '0 0 8px' }}>
-            {t('正式售價 ', 'Regular price ')}<strong>NT$199</strong>
-          </p>
-          <p style={{ margin: '0 0 12px' }}>
-            <strong>{t('實際金額以建立的訂單為準', 'Final price is shown in your order')}</strong>
-          </p>
-          <p style={{ margin: '0 0 18px' }}>
-            {t(
-              '一次買斷 EnSound UP Web 完整版。基礎聆聽功能免費使用；完整版提供完整練習與無限 Repeat。',
-              'One-time purchase for EnSound UP Web Full. Basic listening stays free; Full unlocks complete practice and unlimited Repeat.',
-            )}
-          </p>
-
-          <div
-            style={{
-              margin: '0 0 18px',
-              padding: '16px',
-              borderRadius: '14px',
-              background: '#f7f9ff',
-              textAlign: 'left',
-            }}
-          >
-            <p style={{ margin: '0 0 5px', fontWeight: 700 }}>
-              {t('付款方式', 'Payment')}
-            </p>
-            <p style={{ margin: '0 0 14px', fontSize: '0.92rem', lineHeight: 1.6 }}>
-              {import.meta.env.MODE === 'production-site'
-                ? t('線上付款由綠界科技提供。', 'Online payment is provided by ECPay.')
-                : t('綠界測試付款。', 'ECPay test checkout.')}
-            </p>
-
-            <p style={{ margin: '0 0 5px', fontWeight: 700 }}>
-              {t('退款說明', 'Refunds')}
-            </p>
-            <p style={{ margin: 0, fontSize: '0.92rem', lineHeight: 1.6 }}>
-              {t(
-                '購買後 7 日內可聯絡客服提出退款申請。退款申請登記後，完整版使用權將停止。',
-                'You may contact support to request a refund within 7 days of purchase. Full access is suspended when the refund request is recorded.',
-              )}
-            </p>
-          </div>
-
-          {buyer.client ? <BuyerPanel client={buyer.client} /> :
+          {buyer.client ? <BuyerPanel client={buyer.client} isZh={isZh} onClose={() => setShowProductInfo(false)} /> :
             <p role="status">{t('目前無法連接授權服務，請稍後重試。', 'Access service is unavailable. Please try again later.')}</p>}
           <p style={{ margin: 0, fontSize: '0.92rem' }}>
             {t('客服：', 'Support: ')}
@@ -1418,7 +1376,7 @@ function nextChallengeQuestion() {
   function MainNav({ active }: { active: 'sentence' | 'vowel' | 'vowelBasics' | 'consonant' | 'consonantTest' | 'guided' | 'choose2' | 'lab' | 'level2' }) {
     return (
     <>
-    {buyer.deviceLimit && !showProductInfo && <DeviceLimitAlert notice={buyer.deviceLimit}
+    {buyer.deviceLimit && !showProductInfo && <DeviceLimitAlert notice={buyer.deviceLimit} isZh={isZh}
       onManage={() => setShowProductInfo(true)} onDismiss={() => buyer.client?.dismissDeviceLimit()} />}
     <div className="mode-switch">
       <button className={`mode-button ${active === 'sentence' ? 'active' : ''}`} onClick={() => {
@@ -1607,10 +1565,10 @@ function nextChallengeQuestion() {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -1992,10 +1950,10 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2135,10 +2093,10 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2384,6 +2342,9 @@ if (chooseQuestion >= 5) {
           <button className={uiLang === 'zh-TW' ? 'active' : ''} onClick={() => changeUiLang('zh-TW')}>繁中</button>
           <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
         </div>
+        <div className="header-utility-links">
+          <button type="button" className="upgrade-full-button" data-access-state={accessButtonState} onClick={() => setShowProductInfo(true)}>{accessButtonLabel}</button>
+        </div>
       </div><p className="tagline">{t('聆聽並辨認子音。', 'Listen and identify consonants.')}</p></div></header>
       <MainNav active="consonantTest" />
       {consonantTestQuestions.length === 0 && <div className="diagnostic-intro">
@@ -2483,7 +2444,7 @@ if (chooseQuestion >= 5) {
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
                 </div>
                 <div className="header-utility-links">
-                  <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>{isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}</button>
+                  <button type="button" className="upgrade-full-button" data-access-state={accessButtonState} onClick={() => setShowProductInfo(true)}>{accessButtonLabel}</button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋', 'Feedback')}</a>
                   <a href="mailto:uptools.support@gmail.com">{t('聯絡我們', 'Contact')}</a>
                 </div>
@@ -2671,8 +2632,8 @@ if (chooseQuestion >= 5) {
                   <button className={uiLang === 'en' ? 'active' : ''} onClick={() => changeUiLang('en')}>EN</button>
                 </div>
                 <div className="header-utility-links">
-                  <button type="button" className="upgrade-full-button" onClick={() => setShowProductInfo(true)}>
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                  <button type="button" className="upgrade-full-button" data-access-state={accessButtonState} onClick={() => setShowProductInfo(true)}>
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋','Feedback')}</a>
                   <a href="mailto:uptools.support@gmail.com">{t('聯絡我們','Contact')}</a>
@@ -2756,10 +2717,10 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
@@ -2864,10 +2825,10 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button
                     type="button"
-                    className="upgrade-full-button"
+                    className="upgrade-full-button" data-access-state={accessButtonState}
                     onClick={() => setShowProductInfo(true)}
                   >
-                    {isFull ? t('管理完整版', 'Manage Full Access') : t('解鎖完整版', 'Unlock Full')}
+                    {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}

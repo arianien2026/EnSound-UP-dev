@@ -2002,3 +2002,133 @@ footer {
   background: #713407;
   color: #fff;
 }
+
+/* Compact mobile challenge controls: retain touch targets and answer feedback. */
+@media (max-width: 620px) {
+  .challenge-sound,
+  .challenge-sound.choose2-challenge-sound {
+    width: auto;
+    min-width: 144px;
+    min-height: 44px;
+    max-width: 100%;
+    padding: 9px 16px;
+    margin: 0 auto 12px;
+    flex-direction: row;
+    gap: 8px;
+    border-radius: 14px;
+    font-size: 15px;
+    line-height: 1.3;
+  }
+  .challenge-sound span { font-size: 20px; line-height: 1; }
+
+  .challenge-topbar ~ .contrast-title,
+  .challenge-topbar ~ .consonant-question {
+    font-size: clamp(21px, 5.5vw, 28px);
+    margin: 8px 0 4px;
+  }
+  .challenge-topbar ~ .question-count { margin-bottom: 10px; }
+  .challenge-topbar ~ .listen-instruction,
+  .challenge-topbar ~ .challenge-instruction {
+    margin: 8px 0;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .challenge-choices,
+  .choose2-answer-grid { gap: 8px; }
+  .choose2-answer-grid { margin: 10px auto; }
+  .challenge-choices button,
+  .choose2-answer-grid button {
+    min-height: 62px;
+    padding: 5px 3px;
+    font-size: 24px;
+    gap: 3px;
+    border-radius: 14px;
+  }
+  .challenge-choices button small { font-size: 11px; }
+  .challenge-choices .answer-vowel { gap: 3px; }
+  .challenge-choices .answer-speaker { font-size: 14px; }
+
+  .challenge-feedback { margin: 10px auto 0; padding: 12px; border-radius: 16px; }
+  .challenge-feedback .feedback-symbol {
+    display: inline-grid;
+    vertical-align: middle;
+    width: 28px;
+    height: 28px;
+    margin: 0 6px 0 0;
+    font-size: 18px;
+  }
+  .challenge-feedback .feedback-title {
+    display: inline-block;
+    vertical-align: middle;
+    font-size: 19px;
+  }
+  .challenge-feedback .feedback-detail {
+    margin: 5px 0;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .challenge-feedback .feedback-word { margin-top: 6px; font-size: 20px; }
+  .challenge-feedback .feedback-word span { font-size: 16px; }
+  .challenge-feedback-actions { gap: 8px; margin-top: 8px; }
+  .challenge-feedback-actions button {
+    min-height: 44px;
+    padding: 8px 5px;
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .challenge-feedback > p:not(.feedback-detail) { margin: 6px 0; }
+  .challenge-feedback > .next-question-button { min-height: 44px; margin-top: 8px; }
+}
+
+/* Verified access: distinct header colors; checking is not an active grant. */
+.header-utility-links .upgrade-full-button[data-access-state="full"] {
+  background: #00CEFF;
+  border-color: #00CEFF;
+  color: #12304A;
+  box-shadow: 0 5px 14px rgba(0, 206, 255, 0.18);
+}
+.header-utility-links .upgrade-full-button[data-access-state="full"]:hover {
+  background: #00CEFF;
+  border-color: #00CEFF;
+  box-shadow: 0 7px 18px rgba(0, 206, 255, 0.28);
+}
+.header-utility-links .upgrade-full-button[data-access-state="checking"] {
+  background: #edf1f6;
+  border-color: #c6d0dc;
+  color: #34465e;
+  box-shadow: none;
+}
+.header-utility-links .upgrade-full-button:focus-visible {
+  outline: 3px solid #8298cf;
+  outline-offset: 2px;
+}
+
+/* Launch 3F-R3: action-based, state-aware purchase and access. */
+.buyer-panel[data-buyer-view] { margin: 0 0 12px; padding: 0; background: white; color: #243454; }
+.buyer-panel[data-buyer-view] h3 { font-size: 1.35rem; margin: 8px 0 12px; color: #192d59; }
+.buyer-panel[data-buyer-view] p { line-height: 1.55; margin: 8px 0; }
+.buyer-panel .buyer-stage { color: #0b6656; font-size: .82rem; font-weight: 700; }
+.buyer-panel .buyer-choice, .buyer-panel .buyer-primary, .buyer-panel .buyer-secondary {
+  display: block; width: 100%; min-height: 44px; margin: 10px 0; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid #dbe5ff; box-sizing: border-box; font: inherit; font-weight: 700; background: #fff; color: #23365c;
+}
+.buyer-panel .buyer-choice { text-align: left; }
+.buyer-choice strong, .buyer-choice span { display:block; }
+.buyer-choice span { margin-top: 4px; font-size: .84rem; font-weight: 400; }
+.buyer-panel .buyer-purple { background: #6552f3; color: white; border-color: #6552f3; }
+.buyer-panel .buyer-blue { background: #00CEFF; color: #12304A; border-color: #00CEFF; }
+.buyer-panel .buyer-secondary { background: #f7f9ff; }
+.buyer-panel .buyer-back { background: transparent; border: 0; color: #4153a6; padding: 9px 0; font-weight: 700; }
+.buyer-panel .buyer-status, .buyer-panel .buyer-price, .buyer-panel .buyer-capacity, .buyer-panel .buyer-release {
+  padding: 12px; border-radius: 12px; background: #f4f7fc; }
+.buyer-panel .buyer-full-banner { background: #00CEFF; color: #12304A; padding: 14px; border-radius: 12px; font-weight: 800; text-align: center; }
+.buyer-panel .buyer-capacity { margin: 10px 0; }
+.buyer-panel .buyer-capacity strong { font-size: 1.4rem; }
+.buyer-panel .buyer-price > strong, .buyer-panel .buyer-order-total strong { font-size: 1.35rem; color: #192d59; }
+.buyer-panel .buyer-policy, .buyer-panel .buyer-note, .buyer-panel .buyer-details { font-size: .88rem; }
+.buyer-panel .buyer-details { margin: 14px 0 4px; border-top: 1px solid #e1e7f2; padding-top: 10px; }
+.buyer-panel .buyer-details summary { cursor: pointer; font-weight: 700; color: #4153a6; }
+.buyer-panel .buyer-steps { padding-left: 22px; margin: 12px 0; line-height: 1.5; }
+.buyer-panel .buyer-steps li { margin-bottom: 8px; }
+.buyer-panel input { min-height: 44px; font: inherit; border: 1px solid #c3cee4; border-radius: 8px; }
+.buyer-panel button:focus-visible, .buyer-panel summary:focus-visible { outline: 3px solid #4168be; outline-offset: 2px; }
