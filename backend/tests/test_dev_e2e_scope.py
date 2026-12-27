@@ -72,6 +72,15 @@ class ControlledE2EHttpTests(existing.ECPayHttpChainTests):
         with patch.dict(os.environ, env):
             headers = {"X-EnSound-E2E-Key": "", "Origin": origin, "Authorization": "Bearer " + invite}
             self.assertEqual(self.client.get("/orders/" + previous.json()["order_id"] + "/status").status_code,403)
+            for bad in ("", "Bearer bad"):
+                self.assertEqual(self.client.get("/stage-test/status", headers={"Authorization":bad}).status_code,403)
+            ready = self.client.get("/stage-test/status", headers=headers)
+            self.assertEqual(ready.status_code,200)
+            self.assertEqual(ready.json(),{"status":"ready","order_id":None})
+            self.assertEqual(ready.headers["cache-control"],"no-store")
+            self.assertNotIn(invite,ready.text)
+            self.assertNotIn(email,ready.text)
+            self.delivery.assert_not_called()
             self.assertEqual(self.client.post("/orders/verify-email",json={"token":old_token},headers=headers).status_code,403)
             body = {"email": email, "idempotency_key": str(uuid4())}
             for changes in ({"Authorization": ""}, {"Origin": "https://other.invalid"}, {"Authorization":"Bearer bad"}):
@@ -83,6 +92,10 @@ class ControlledE2EHttpTests(existing.ECPayHttpChainTests):
             token = self.delivered_token()
             replay = self.client.post("/orders",json={**body,"idempotency_key":str(uuid4())},headers=headers)
             self.assertEqual(replay.json()["order_id"], first.json()["order_id"])
+            self.delivery.assert_called_once()
+            for _ in range(3):
+                recovered = self.client.get("/stage-test/status", headers=headers)
+                self.assertEqual(recovered.json(),{"status":"ready","order_id":first.json()["order_id"]})
             self.delivery.assert_called_once()
             with self.factory() as session:
                 self.assertEqual(session.scalar(select(Order).where(Order.purchase_key==purchase)).purchase_key,purchase)
@@ -118,6 +131,19 @@ class ControlledE2EHttpTests(existing.ECPayHttpChainTests):
             self.assertEqual(self.client.post("/access/device-release/email-links",json={"email":email},headers={**headers,"Authorization":""}).status_code,403)
             with patch.dict(os.environ, {"ENSOUND_DEV_E2E_EXPIRES_AT":"2000-01-01T00:00:00+00:00"}):
                 self.assertEqual(self.client.post("/orders",json=body,headers=headers).status_code,503)
+                self.assertEqual(self.client.get("/stage-test/status",headers=headers).status_code,503)
+
+    def test_stage_preflight_does_not_fall_back_when_invitation_window_closed(self):
+        with patch.dict(os.environ, {"ENSOUND_DEV_E2E_ENABLED":"0"}):
+            self.assertEqual(self.client.get("/stage-test/status", headers={"Authorization":"Bearer " + secrets.token_hex(32)}).status_code,403)
+            self.assertEqual(self.client.get("/stage-test/status").json(),{"status":"unscoped"})
+        self.delivery.assert_not_called()
+
+    def test_stage_preflight_never_available_in_production(self):
+        with patch("app.api.orders.payment_environment", return_value="ecpay_production"):
+            response = self.client.get("/stage-test/status")
+            self.assertEqual(response.status_code,404)
+        self.delivery.assert_not_called()
 
     def test_unkeyed_or_wrong_mailbox_requests_write_nothing(self):
         self.assertEqual(self.client.post("/orders", json={"email": self.email},

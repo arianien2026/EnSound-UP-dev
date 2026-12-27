@@ -1,3 +1,4 @@
+import hmac
 from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from typing import Annotated
@@ -140,6 +141,34 @@ def create_order(
         # The outcome may be uncertain. Replay the same order without another send.
         raise HTTPException(status_code=503, detail="Verification email unavailable") from None
     return response
+
+
+@router.get("/stage-test/status")
+def stage_test_status(authorization: Annotated[str | None, Header()] = None) -> Response:
+    """Read-only invitation preflight; never create an order or send a message."""
+    from fastapi.responses import JSONResponse
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+    try:
+        if payment_environment() != STAGE_ENVIRONMENT:
+            raise HTTPException(status_code=404, detail="Not available")
+        scope = configured_scope()
+        if scope is None:
+            # A supplied invitation must never silently fall back to unscoped testing.
+            if authorization:
+                raise HTTPException(status_code=403, detail="Development invitation no longer active")
+            # Ordinary Development without a scoped window keeps its original behavior.
+            return JSONResponse({"status": "unscoped"}, headers=headers)
+        if (not scope.buyer or not scope.invite or scope.purchase_key is None
+                or not hmac.compare_digest((authorization or "").encode(), ("Bearer " + scope.invite).encode())):
+            raise HTTPException(status_code=403, detail="Development invitation required")
+        with get_session_factory()() as session:
+            order = session.scalar(select(Order).where(Order.purchase_key == scope.purchase_key))
+            if order is not None and (order.entitlement_email != scope.email
+                    or order.payment_environment != STAGE_ENVIRONMENT):
+                raise HTTPException(status_code=409, detail="Development order unavailable")
+            return JSONResponse({"status": "ready", "order_id": str(order.id) if order else None}, headers=headers)
+    except (SQLAlchemyError, RuntimeError, ValueError):
+        raise HTTPException(status_code=503, detail="Development invitation unavailable") from None
 
 
 @router.get("/pricing")

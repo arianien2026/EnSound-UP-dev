@@ -433,3 +433,65 @@ test('issued checkout cannot be resubmitted after reload or repeated click',asyn
  assert.match(html,/請勿再次付款/)
  assert.doesNotMatch(html,/前往綠界測試付款/)
 })
+
+
+test('hosted Stage invitation missing: preflight blocks repeated purchases and leaves old local order intact', async () => {
+ const store=storage(), old=crypto.randomUUID(), requests=[]
+ store.setItem('ensound-dev-pending-order-v1',old)
+ const c = new BuyerClient('https://ensound-up-dev.onrender.com',store,async(url,init)=>{
+   const path=new URL(url).pathname; requests.push([path,init.method])
+   assert.equal(path,'/stage-test/status'); return new Response('{}',{status:403})
+ })
+ clients.push(c)
+ await c.start()
+ assert.equal(c.state.stageWindow,'denied');assert.equal(c.state.orderId,null)
+ await Promise.all([c.createOrder(email,email),c.createOrder(email,email),c.createOrder(email,email)])
+ assert.ok(requests.every(([path,method])=>path==='/stage-test/status' && method==='GET'))
+ assert.equal(store.getItem('ensound-dev-pending-order-v1'),old)
+ assert.equal(c.state.full,false)
+})
+
+test('valid Stage invite recovers only its scoped order, keeps old pointer and never repeats POST after lost response', async () => {
+ const store=storage(), old=crypto.randomUUID(), scoped=crypto.randomUUID(), session=storage()
+ store.setItem('ensound-dev-pending-order-v1',old)
+ const invite='a'.repeat(64), requests=[];let established=false
+ consumeStageInvite({hash:'#stage_test='+invite,pathname:'/EnSound-UP-dev/',search:''},{replaceState(){}},session)
+ const previous=globalThis.window;globalThis.window={sessionStorage:session}
+ try{
+   const fetcher=async(url,init)=>{
+     const path=new URL(url).pathname;requests.push([path,init.method])
+     if(path==='/stage-test/status'){
+       assert.equal(init.headers.Authorization,'Bearer '+invite)
+       return Response.json({status:'ready',order_id:established?scoped:null})
+     }
+     if(path==='/orders'){
+       assert.equal(init.headers.Authorization,'Bearer '+invite)
+       established=true;throw new Error('synthetic lost response')
+     }
+     assert.equal(path,'/orders/'+scoped+'/status')
+     return Response.json({status:'pending',email_verified:false,checkout_issued:false,amount:199,currency:'TWD'})
+   }
+   const c=new BuyerClient('https://ensound-up-dev.onrender.com',store,fetcher);clients.push(c)
+   await c.start();assert.equal(c.state.orderId,null);assert.equal(c.state.stageWindow,'ready')
+   await c.createOrder(email,email);assert.equal(c.state.message,'unavailable')
+   await c.createOrder(email,email);assert.equal(c.state.orderId,scoped)
+   assert.equal(c.state.orderCheck,'ready');assert.equal(c.state.emailVerified,false)
+   assert.equal(requests.filter(([path,method])=>path==='/orders'&&method==='POST').length,1)
+   const reopened=new BuyerClient('https://ensound-up-dev.onrender.com',store,fetcher);clients.push(reopened)
+   await reopened.start();assert.equal(reopened.state.orderId,scoped)
+   assert.equal(store.getItem('ensound-dev-pending-order-v1'),old)
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
+})
+
+test('saved order denied or temporarily unavailable never shows email-sent or payment buttons', async () => {
+ const store=storage(), id=crypto.randomUUID()
+ store.setItem('ensound-dev-pending-order-v1',id)
+ for(const code of [403,503]){
+   const c=client(store,async()=>new Response('{}',{status:code}))
+   await c.start();assert.equal(c.state.orderId,id)
+   assert.equal(c.state.emailVerified,false);assert.equal(await c.checkout(),null)
+   const html=renderToStaticMarkup(React.createElement(BuyerPanel,{client:c,isZh:true}))
+   assert.match(html,/重新確認原訂單/)
+   assert.doesNotMatch(html,/請查收驗證信|前往綠界測試付款|建立訂單並寄驗證信/)
+ }
+})

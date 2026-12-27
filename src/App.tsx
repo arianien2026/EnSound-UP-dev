@@ -319,6 +319,10 @@ type PaywallReason = 'repeat' | 'questions' | null
 
 const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
   const [showProductInfo, setShowProductInfo] = useState(Boolean(initialClaim) || Boolean(buyer.client?.state.orderId))
+  // A hosted Stage order is restored asynchronously from the verified scope.
+  const restoredOrder = buyer.client?.state.orderId
+  useEffect(() => { if (restoredOrder && !isFull) setShowProductInfo(true) }, [restoredOrder])
+
   const [legalPage, setLegalPage] = useState<'terms' | 'refund' | 'privacy' | null>(null)
 
   const [freeUsage, setFreeUsage] = useState<FreeUsage>(() => {
