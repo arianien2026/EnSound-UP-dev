@@ -2281,3 +2281,12 @@ footer {
   .app-card:has(.challenge-topbar) .mode-switch { margin: 8px 0; }
   .challenge-topbar ~ .challenge-feedback { margin-top: 8px; }
 }
+
+/* Device metadata is display-only and grouped by registered browser. */
+.buyer-panel .buyer-device-list { padding:0; list-style:none; display:grid; gap:8px; margin:12px 0; }
+.buyer-panel .buyer-device-list li { background:#fff; border:1px solid #e0e5f2; padding:10px 12px; border-radius:12px; overflow-wrap:anywhere; }
+.buyer-panel .buyer-device-list .buyer-device-current { border-color:#00b3de; background:#eafaff; }
+.buyer-panel .buyer-device-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.buyer-panel .buyer-device-list p { margin:5px 0 0; font-size:13px; }
+.buyer-panel .buyer-device-list small { display:block; margin-top:5px; color:#59647e; font-size:12px; }
+.buyer-panel .buyer-current-tag { padding:2px 7px; background:#d0f5ff; color:#16455a; border-radius:8px; font-size:12px; }

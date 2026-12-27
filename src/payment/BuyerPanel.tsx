@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BuyerClient, STAGE, PRODUCTION, type PaymentMode, type DeviceLimitNotice, type PriceQuote } from './BuyerClient.js'
+import { BuyerClient, STAGE, PRODUCTION, type PaymentMode, type DeviceLimitNotice, type PriceQuote, detectDevice, type DeviceSummary } from './BuyerClient.js'
 export const messages: Record<string, [string, string]> = {
   free: ['目前使用免費版。已購買者可要求啟用信。', 'Free access. Already purchased? Request an access email.'],
   device_missing: ['此瀏覽器沒有可驗證的裝置憑證。已付款者可用原購買信箱要求啟用信。', 'No device credential was found in this browser. Already paid? Request an access email using your purchase email.'],
@@ -63,6 +63,9 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
   const [email, setEmail] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [releaseOpen, setReleaseOpen] = useState(false)
+  const [editingName, setEditingName] = useState(false)
+  const [nickname, setNickname] = useState('')
+  const [profileNotice, setProfileNotice] = useState('')
   const [lastAction, setLastAction] = useState<'purchase' | 'activate' | 'devices' | 'recheck' | null>(null)
   useEffect(() => { setState(client.state); return client.subscribe(() => setState(client.state)) }, [client])
   const checking = !state.full && state.message === 'checking'
@@ -83,6 +86,15 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
   const claim = () => { setLastAction('activate'); setCheckoutError(false); void client.claimEmail(email) }
   const msg = checkoutError ? messages.unavailable : client.paymentMode === 'production' && state.message === 'ready_checkout' ? ['Email 已驗證，可前往綠界付款。', 'Email verified. ECPay checkout is available.'] : messages[state.message] || messages.unavailable
   const devices = state.full ? state.deviceManagement : null
+  const detected = detectDevice()
+  const currentDevice = devices?.devices?.find(d => d.current)
+  const typeLabel = (kind: string | null) => ({windows:t('Windows 電腦','Windows computer'), mac:t('Mac 電腦','Mac computer'), linux:t('Linux 電腦','Linux computer'), android:t('Android 手機','Android phone'), android_tablet:t('Android 平板','Android tablet'), iphone:'iPhone', ipad:'iPad'} as Record<string,string>)[kind || ''] || t('未辨識裝置','Unknown device')
+  const browserLabel = (kind: string | null) => ({chrome:'Chrome',edge:'Edge',safari:'Safari',firefox:'Firefox',opera:'Opera',samsung:'Samsung Internet'} as Record<string,string>)[kind || ''] || t('未辨識瀏覽器','Unknown browser')
+  const deviceLabel = (d: DeviceSummary) => {
+    const type = d.device_type || (d.current ? detected.device_type : null)
+    const browser = d.browser_name || (d.current ? detected.browser_name : null)
+    return typeLabel(type) + ' · ' + browserLabel(browser)
+  }
   const releaseTime = devices?.release_available_at
     ? new Date(devices.release_available_at).toLocaleString(isZh ? 'zh-TW' : 'en', { timeZoneName: 'short' }) : null
   const emailField = (label: string) => <label>{label}<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
@@ -180,6 +192,25 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
           {devices ? <div className="buyer-capacity">
             <p>{t('已使用','Used')} <strong>{devices.occupied}/{devices.limit}</strong> · {t('剩餘','Remaining')} {devices.remaining}</p>
             <p>{t('目前瀏覽器代碼','Current browser code')} <code>{devices.browser_code}</code></p>
+            {devices.devices ? <>
+              <ul className="buyer-device-list" aria-label={t('已登記裝置','Registered devices')}>
+                {devices.devices.map((d,index) => <li key={d.browser_code+'-'+index} className={d.current?'buyer-device-current':''}>
+                  <div className="buyer-device-heading"><b>{d.nickname || deviceLabel(d)}</b>{d.current && <span className="buyer-current-tag">{t('目前裝置','This device')}</span>}</div>
+                  {d.nickname && <p>{deviceLabel(d)}</p>}
+                  <p>{t('代碼','Code')} <code>{d.browser_code}</code> · {t('登記','Registered')} {new Date(d.registered_at).toLocaleDateString(isZh?'zh-TW':'en')}</p>
+                  {!d.device_type && <small>{d.current?t('目前為瀏覽器辨識結果，尚未儲存。','Browser estimate, not yet saved.'):t('請在該瀏覽器開啟管理頁儲存資訊。','Open management in that browser to save its information.')}</small>}
+                </li>)}
+              </ul>
+              {currentDevice && <>
+                {!editingName ? <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>{setNickname(currentDevice.nickname||'');setProfileNotice('');setEditingName(true)}}>{t('編輯目前裝置名稱','Edit this device name')}</button> : <>
+                  <label>{t('自訂名稱（選填）','Device name (optional)')}<input maxLength={40} placeholder={t('例如：家用 ASUS 筆電','e.g. Home ASUS laptop')} value={nickname} onChange={e=>setNickname(e.target.value)}/></label>
+                  <p>{typeLabel(detected.device_type)} · {browserLabel(detected.browser_name)}</p>
+                  <button className="buyer-secondary" type="button" disabled={state.busy} onClick={async()=>{const ok=await client.saveDeviceProfile(nickname);setProfileNotice(ok?t('已儲存裝置資訊。','Device information saved.'):t('暫時無法儲存，請稍後再試。','Could not save. Please try again later.'));if(ok)setEditingName(false)}}>{t('儲存此裝置資訊','Save this device information')}</button>
+                  <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>setEditingName(false)}>{t('取消','Cancel')}</button>
+                </>}
+                {profileNotice && <p role="status">{profileNotice}</p>}
+              </>}
+            </> : <p>{typeLabel(detected.device_type)} · {browserLabel(detected.browser_name)}</p>}
             <p>{devices.release_available?t('目前可移除一個舊裝置。','You can remove one unused device.') : t('下次可移除時間：','Next release available: ')+releaseTime}</p>
           </div> : status('暫時無法取得裝置名額，請重新驗證。','Device information unavailable. Please recheck.')}
           {onClose && <button className="buyer-primary buyer-blue" type="button" onClick={onClose}>{t('開始完整版練習','Start Full Access practice')}</button>}
@@ -190,7 +221,7 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
         {(!state.full || devices?.release_available || !devices) &&
           <button className="buyer-secondary" type="button" disabled={state.busy} aria-expanded={releaseOpen} onClick={()=>setReleaseOpen(!releaseOpen)}>{t('移除不再使用的裝置','Remove an unused device')}</button>}
         {releaseOpen && (!state.full || devices?.release_available || !devices) && <div className="buyer-release">
-          <p>{t('用原購買信箱取得管理連結，在信中比對裝置代碼及登記時間，再選擇要移除的裝置。寄信不會直接移除裝置。','Request a management link using your purchase email. Match the device code and registration time before selecting a device. Sending email does not remove a device.')}</p>
+          <p>{t('用原購買信箱取得管理連結，在信中比對裝置名稱、瀏覽器、代碼及登記時間，再選擇要移除的裝置。寄信不會直接移除裝置。','Request a management link using your purchase email. Match the device name, browser, code and registration time before selecting a device. Sending email does not remove a device.')}</p>
           <p>{t('移除後該裝置立即停用，每份授權每 30 天可移除一次。','Removal disables that device immediately; one release per 30 days per license.')}</p>
           {emailField(t('原購買信箱','Purchase email'))}
           <button className="buyer-primary buyer-purple" type="button" disabled={state.busy || !email.trim()} onClick={release}>{t('寄送裝置管理信','Send device management email')}</button>

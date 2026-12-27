@@ -48,6 +48,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == '/__fixture__/state':
             data=json.loads(raw)
+            if data.get('profile_test'):
+                # Isolated synthetic fixture only; do not weaken the deployed E2E gate.
+                fixture.enterContext(patch.dict(os.environ, {'ENSOUND_DEV_E2E_ENABLED':'0'}))
             with fixture.factory.begin() as s:
                 if data.get('refund'):
                     order=s.scalar(select(Order));order.status=data['refund']

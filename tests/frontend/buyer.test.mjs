@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BuyerClient, DEVICE_KEY, PRODUCT, STAGE, consumeClaim } from '../../.buyer-test/BuyerClient.js'
+import { BuyerClient, DEVICE_KEY, PRODUCT, STAGE, consumeClaim, detectDevice } from '../../.buyer-test/BuyerClient.js'
 import { BuyerPanel, submitCheckout } from '../../.buyer-test/BuyerPanel.js'
 let child, base, email
 let clients=[]
@@ -367,4 +367,33 @@ test('renewal refusal after valid status fails closed; temporary renewal failure
   const c=client(store,async(url)=>url.endsWith('/renew')?new Response('{}',{status}):new Response(payload,{status:200}))
   await c.revalidate();assert.equal(c.state.full,status===503);assert.equal(!!store.getItem(DEVICE_KEY),status===503)
  }
+})
+
+test('device identification distinguishes desktop and iPad desktop-mode without collecting raw UA', () => {
+ const samples = [
+  [{userAgent:'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537.36',platform:'Win32',maxTouchPoints:0},'windows','chrome'],
+  [{userAgent:'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0 Safari/537.36 Edg/130.0',platform:'Win32',maxTouchPoints:1},'windows','edge'],
+  [{userAgent:'Mozilla/5.0 (Linux; Android 13) Chrome/130.0 Mobile Safari/537.36',platform:'Linux arm',maxTouchPoints:5},'android','chrome'],
+  [{userAgent:'Mozilla/5.0 (iPhone) Version/18.0 Mobile Safari/604.1',platform:'iPhone',maxTouchPoints:5},'iphone','safari'],
+  [{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15',platform:'MacIntel',maxTouchPoints:5},'ipad','safari'],
+  [{userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15',platform:'MacIntel',maxTouchPoints:0},'mac','safari'],
+ ]
+ for(const [nav,device_type,browser_name] of samples) assert.deepEqual(detectDevice(nav),{device_type,browser_name})
+})
+test('three browser records can be named independently; UI only shows an authorized list', async () => {
+ const one=client(), two=client(), three=client()
+ await paid(one); await fixture('state',{advance_claim:1}); await claim(one); await fixture('state',{advance_claim:2}); await claim(two); await fixture('state',{advance_claim:3}); await claim(three)
+ await fixture('state',{profile_test:true})
+ assert.equal(await one.saveDeviceProfile('Home ASUS'), true)
+ assert.equal(await two.saveDeviceProfile('Android phone'), true)
+ assert.equal(await three.saveDeviceProfile('iPad'), true)
+ await one.revalidate()
+ const records=one.state.deviceManagement.devices
+ assert.equal(records.length,3);assert.equal(records.filter(d=>d.current).length,1)
+ assert.equal(records.find(d=>d.current).nickname,'Home ASUS')
+ assert.ok(records.some(d=>d.nickname==='iPad') && records.some(d=>d.nickname==='Android phone'))
+ const panel=renderToStaticMarkup(React.createElement(BuyerPanel,{client:one,isZh:false}))
+ assert.match(panel,/Home ASUS/);assert.match(panel,/Registered devices/);assert.match(panel,/This device/)
+ one.suspend()
+ assert.doesNotMatch(renderToStaticMarkup(React.createElement(BuyerPanel,{client:one,isZh:false})),/Home ASUS/)
 })

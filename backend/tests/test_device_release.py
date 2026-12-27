@@ -249,7 +249,8 @@ class DeviceReleaseTests(unittest.TestCase):
             self.assertEqual(json.loads(result.body)["scope"], "device_release")
             listed = release_device_list(authorization="Bearer " + proof)
             self.assertEqual(json.loads(listed.body), {"devices": [{
-                "device_id": str(device_id), "registered_at": self.now.isoformat()
+                "device_id": str(device_id), "registered_at": self.now.isoformat(),
+                "device_type": None, "browser_name": None, "nickname": None
             }]})
             for invalid in (None, "Bearer " + credential, "Bearer " + self.release_proof(scope="device_claim")):
                 with self.assertRaises(HTTPException) as caught:

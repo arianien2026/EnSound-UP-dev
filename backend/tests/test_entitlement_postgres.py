@@ -98,7 +98,35 @@ class IsolatedPostgresGrantTests(unittest.TestCase):
             cls.marker_created = True
             cls.config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
             with patch("app.database.get_database_url", return_value=raw_url):
+                command.upgrade(cls.config, "4a_payment_release")
+                # Simulate one preexisting paid device before the additive migration.
+                now, oid, eid, did, rid = datetime.now(timezone.utc), uuid4(), uuid4(), uuid4(), uuid4()
+                credential = secrets.token_urlsafe(32)
+                with sessionmaker(bind=cls.engine).begin() as session:
+                    session.add(Order(id=oid, entitlement_email="migration@example.com", product_code=PRODUCT_CODE,
+                        currency="TWD", amount=199, pricing_code="regular", status="paid",
+                        created_at=now, expires_at=now+timedelta(hours=2), paid_at=now, email_verified_at=now,
+                        provider_order_id="ES"+oid.hex[:18], provider_trade_no=oid.hex[:20], payment_environment="ecpay_stage",
+                        provider_payment_type="Credit_CreditCard", provider_paid_at=now))
+                    session.flush()
+                    session.add(Entitlement(id=eid, source_order_id=oid, product_code=PRODUCT_CODE,
+                        entitlement_email="migration@example.com", status="active", activated_at=now, updated_at=now))
+                    session.flush()
+                    session.execute(text("INSERT INTO authorized_devices (id, entitlement_id, device_id, credential_hash, registered_at, updated_at, credential_expires_at) VALUES (:id,:e,:d,:h,:n,:n,:x)"),
+                        {"id":rid,"e":eid,"d":did,"h":hashlib.sha256(credential.encode()).hexdigest(),"n":now,"x":now+timedelta(days=30)})
+                    before = session.execute(text("SELECT id, entitlement_id, device_id, credential_hash, registered_at, updated_at, credential_expires_at, revoked_at FROM authorized_devices WHERE id=:id"), {"id":rid}).one()
                 command.upgrade(cls.config, "head")
+                with sessionmaker(bind=cls.engine).begin() as session:
+                    row = session.get(AuthorizedDevice,rid)
+                    assert (row.id,row.entitlement_id,row.device_id,row.credential_hash,row.registered_at,row.updated_at,row.credential_expires_at,row.revoked_at) == tuple(before)
+                    assert (row.device_type,row.browser_name,row.nickname) == (None,None,None)
+                    assert verify_online_access(session,did,credential,now).occupied == 1
+                    session.delete(row)
+                    session.flush()
+                    session.delete(session.get(Entitlement,eid))
+                    session.flush()
+                    session.delete(session.get(Order,oid))
+                cls.profile_migration_preserved = True
             cls.factory = sessionmaker(bind=cls.engine)
         except BaseException:
             try:
@@ -823,6 +851,42 @@ finally:
                 entitlement = session.scalar(select(Entitlement).where(Entitlement.source_order_id == order_id))
                 self.assertEqual(entitlement.status, "revoked")
                 self.assertEqual(entitlement.revocation_reason, "provider_refund_confirmed")
+
+    def test_profile_migration_and_controlled_metadata_write(self):
+        from app.dev_profile_window import profile_transaction
+        from app.services.device_access import update_device_profile
+        self.assertTrue(self.profile_migration_preserved)
+        now, oid, eid = datetime.now(timezone.utc), uuid4(), uuid4()
+        with self.factory.begin() as session:
+            session.add(Order(id=oid, entitlement_email="profile-pg@example.com", product_code=PRODUCT_CODE,
+                currency="TWD", amount=199, pricing_code="regular", status="paid",
+                created_at=now, expires_at=now+timedelta(hours=2), paid_at=now, email_verified_at=now,
+                provider_order_id="ES"+oid.hex[:18], provider_trade_no=oid.hex[:20], payment_environment="ecpay_stage",
+                provider_payment_type="Credit_CreditCard", provider_paid_at=now))
+            session.flush()
+            session.add(Entitlement(id=eid, source_order_id=oid, product_code=PRODUCT_CODE,
+                entitlement_email="profile-pg@example.com", status="active", activated_at=now, updated_at=now))
+            session.flush()
+            devices = [self._synthetic_refund_device(session,eid,now) for _ in range(3)]
+        ro = create_engine(self.engine.url, connect_args={"options":"-c default_transaction_read_only=on"})
+        self.addCleanup(ro.dispose)
+        factory = sessionmaker(bind=ro)
+        scope = (eid, frozenset(d[0] for d in devices[:2]), now, now+timedelta(hours=1))
+        name = {"device_type":"ipad","browser_name":"safari","nickname":"My iPad"}
+        with patch("app.dev_profile_window._scope",return_value=scope):
+            with self.assertRaises(ValueError):
+                with profile_transaction(factory,*devices[2]): self.fail("outside device scope")
+            with self.assertRaises(ValueError):
+                with profile_transaction(factory,devices[0][0],devices[1][1]): self.fail("wrong credential")
+            with profile_transaction(factory,*devices[0]) as session:
+                access = update_device_profile(session,*devices[0],now,name)
+                self.assertEqual(access.occupied,3)
+                self.assertTrue(any(r["current"] and r["nickname"]=="My iPad" for r in access.devices))
+        with factory.begin() as session:
+            self.assertEqual(session.scalar(text("SHOW transaction_read_only")), "on")
+            self.assertEqual(session.scalar(text("SHOW default_transaction_read_only")), "on")
+            self.assertEqual(verify_online_access(session,*devices[0],now).credential_expires_at,now+timedelta(days=1))
+            self.assertEqual(verify_online_access(session,*devices[1],now).occupied,3)
 
     def test_controlled_device_window_with_read_only_default(self):
         from app.dev_device_window import device_transaction

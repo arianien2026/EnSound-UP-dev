@@ -20,7 +20,7 @@ from app.database import Base
 from app.models import AuthorizedDevice, EmailClaimSession, Entitlement, Order
 from app.services.device_access import (
     DeviceLimitReached, IneligibleAccess, InvalidClaimSession, ONLINE_CREDENTIAL_LIFETIME,
-    register_device, verify_online_access, renew_online_access,
+    register_device, verify_online_access, renew_online_access, update_device_profile,
 )
 from app.services.pricing import PRODUCT_CODE
 
@@ -66,6 +66,37 @@ class DeviceAccessTests(unittest.TestCase):
         with self.factory.begin() as session:
             result = register_device(session, token, device_id, now or self.now)
         return device_id, result
+
+    def test_profile_updates_only_verified_current_browser_and_preserves_entitlement(self):
+        old_id, old = self.register(self.claim())
+        other_id, other = self.register(self.claim())
+        third_id = uuid4()
+        token = self.claim()
+        with self.factory.begin() as session:
+            third = register_device(session, token, third_id, self.now,
+                                    {"device_type": "ipad", "browser_name": "safari"})
+        with self.factory.begin() as session:
+            result = update_device_profile(session, old_id, old.credential, self.now,
+                                           {"device_type": "windows", "browser_name": "chrome", "nickname": "Home ASUS"})
+            self.assertEqual(result.occupied, 3)
+            self.assertEqual(result.credential_expires_at, old.credential_expires_at)
+            self.assertEqual(sum(d["current"] for d in result.devices), 1)
+            self.assertTrue(any(d["nickname"] == "Home ASUS" and d["current"] for d in result.devices))
+            self.assertTrue(any(d["device_type"] == "ipad" and not d["current"] for d in result.devices))
+            self.assertTrue(any(d["device_type"] is None and not d["current"] for d in result.devices))
+            self.assertIsNone(update_device_profile(session, other_id, old.credential, self.now,
+                                                   {"device_type": "android", "browser_name": "edge", "nickname": "spoof"}))
+            self.assertEqual(verify_online_access(session, other_id, other.credential, self.now).occupied, 3)
+            self.assertEqual(verify_online_access(session, third_id, third.credential, self.now).occupied, 3)
+        with self.factory.begin() as session:
+            order = session.get(Order, self.order_id)
+            order.status = "refund_pending"
+        with self.factory.begin() as session:
+            self.assertIsNone(update_device_profile(session, old_id, old.credential, self.now,
+                                                   {"device_type": "windows", "browser_name": "chrome", "nickname": "denied"}))
+        with self.factory() as session:
+            actual = session.scalar(select(AuthorizedDevice).where(AuthorizedDevice.device_id == old_id))
+            self.assertEqual(actual.nickname, "Home ASUS")
 
     def test_three_devices_allowed_fourth_denied_without_consuming_claim(self):
         credentials = [self.register(self.claim()) for _ in range(3)]

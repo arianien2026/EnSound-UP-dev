@@ -93,6 +93,9 @@ class RecoveredHttpIntegrationTests(unittest.TestCase):
             self.assertEqual(self.access(device_id, response.json()["device_credential"]).status_code, 200)
         current_id, current_registration = registered[-1]
         metadata = self.access(current_id, current_registration.json()["device_credential"]).json()["device_management"]
+        rows = metadata.pop("devices")
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(sum(row["current"] for row in rows), 1)
         self.assertEqual(metadata, {"occupied": 3, "limit": 3, "remaining": 0,
                                     "browser_code": current_id[-8:], "release_available": True,
                                     "release_available_at": None})

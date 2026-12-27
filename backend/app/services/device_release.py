@@ -31,6 +31,9 @@ class ReleaseCooldown(Exception):
 class DeviceSummary:
     device_id: UUID
     registered_at: datetime
+    device_type: str | None
+    browser_name: str | None
+    nickname: str | None
 
 
 def _digest(value: str) -> str:
@@ -75,7 +78,7 @@ def list_release_devices(session: Session, credential: str, now: datetime) -> li
         AuthorizedDevice.entitlement_id == entitlement.id,
         AuthorizedDevice.revoked_at.is_(None),
     ).order_by(AuthorizedDevice.registered_at, AuthorizedDevice.id)).all()
-    return [DeviceSummary(row.device_id, _utc(row.registered_at)) for row in rows]
+    return [DeviceSummary(row.device_id, _utc(row.registered_at), row.device_type, row.browser_name, row.nickname) for row in rows]
 
 
 def release_device(session: Session, credential: str, device_id: UUID,

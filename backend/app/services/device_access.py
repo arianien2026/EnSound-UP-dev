@@ -51,6 +51,7 @@ class OnlineAccess:
     browser_code: str
     release_available: bool
     release_available_at: datetime | None
+    devices: list[dict]
 
 
 def _digest(value: str) -> str:
@@ -63,7 +64,7 @@ def _utc(value: datetime) -> datetime:
 
 
 def register_device(session: Session, claim_credential: str, device_id: UUID,
-                    now: datetime) -> RegisteredDevice:
+                    now: datetime, profile: dict | None = None) -> RegisteredDevice:
     """Consume email proof with registration in one transaction.
 
     The caller must commit before returning the new credential. An entitlement
@@ -117,11 +118,16 @@ def register_device(session: Session, claim_credential: str, device_id: UUID,
             entitlement_id=entitlement.id, device_id=device_id,
             credential_hash=_digest(credential), registered_at=now,
             updated_at=now, credential_expires_at=expiry,
+            device_type=profile.get("device_type") if profile else None,
+            browser_name=profile.get("browser_name") if profile else None,
         ))
     else:
         existing.credential_hash = _digest(credential)
         existing.updated_at = now
         existing.credential_expires_at = expiry
+        if profile:
+            if profile.get("device_type") != "unknown": existing.device_type = profile.get("device_type")
+            if profile.get("browser_name") != "unknown": existing.browser_name = profile.get("browser_name")
     claim.consumed_at = now
     session.flush()
     return RegisteredDevice(credential, expiry)
@@ -148,25 +154,26 @@ def verify_online_access(session: Session, device_id: UUID, credential: str,
             order.payment_environment != payment_environment() or order.provider_paid_at is None or
             entitlement.entitlement_email != order.entitlement_email):
         return None
-    occupied = session.scalar(select(func.count()).select_from(AuthorizedDevice).where(
+    rows = session.scalars(select(AuthorizedDevice).where(
         AuthorizedDevice.entitlement_id == entitlement.id,
         AuthorizedDevice.revoked_at.is_(None),
-    ))
+    ).order_by(AuthorizedDevice.registered_at, AuthorizedDevice.id)).all()
+    occupied = len(rows)
+    summaries = [{"browser_code": str(row.device_id)[-8:], "registered_at": _utc(row.registered_at).isoformat(),
+                  "current": row.id == device.id, "device_type": row.device_type,
+                  "browser_name": row.browser_name, "nickname": row.nickname} for row in rows]
     available_at = (_utc(entitlement.last_device_released_at) + RELEASE_COOLDOWN
                     if entitlement.last_device_released_at is not None else None)
     release_available = available_at is None or now >= available_at
     return OnlineAccess(entitlement.product_code, _utc(device.credential_expires_at),
                         occupied, MAX_DEVICES, max(0, MAX_DEVICES - occupied),
                         str(device.device_id)[-8:], release_available,
-                        None if release_available else available_at)
+                        None if release_available else available_at, summaries)
 
 
-def renew_online_access(session: Session, device_id: UUID, credential: str,
-                        now: datetime) -> OnlineAccess | None:
-    """Extend only a currently valid device, serialized with Claim, release and refund.
-    Reuse the existing secret so concurrent tabs and lost responses remain recoverable.
-    Caller must commit before returning the extended expiry.
-    """
+def _lock_online_device(session: Session, device_id: UUID, credential: str,
+                        now: datetime):
+    """Lock paid order, active entitlement, and matching unrevoked device."""
     digest = _digest(credential)
     reference = session.execute(
         select(AuthorizedDevice.entitlement_id, Entitlement.source_order_id)
@@ -203,8 +210,35 @@ def renew_online_access(session: Session, device_id: UUID, credential: str,
         now = max(now, session.scalar(select(func.clock_timestamp())))
     if device is None or _utc(device.credential_expires_at) <= now:
         return None
+    return device, now
+
+
+def renew_online_access(session: Session, device_id: UUID, credential: str,
+                        now: datetime) -> OnlineAccess | None:
+    locked = _lock_online_device(session, device_id, credential, now)
+    if locked is None:
+        return None
+    device, now = locked
     if _utc(device.credential_expires_at) - now <= RENEWAL_WINDOW:
         device.credential_expires_at = now + ONLINE_CREDENTIAL_LIFETIME
         device.updated_at = now
         session.flush()
+    return verify_online_access(session, device_id, credential, now)
+
+
+def update_device_profile(session: Session, device_id: UUID, credential: str,
+                          now: datetime, profile: dict) -> OnlineAccess | None:
+    """Update only the authenticated current device, never credential or slot state."""
+    locked = _lock_online_device(session, device_id, credential, now)
+    if locked is None:
+        return None
+    device, now = locked
+    if verify_online_access(session, device_id, credential, now) is None:
+        return None
+    if profile["device_type"] != "unknown":
+        device.device_type = profile["device_type"]
+    if profile["browser_name"] != "unknown":
+        device.browser_name = profile["browser_name"]
+    device.nickname = profile["nickname"]
+    session.flush()
     return verify_online_access(session, device_id, credential, now)

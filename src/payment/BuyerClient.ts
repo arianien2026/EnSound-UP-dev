@@ -11,9 +11,36 @@ const RENEWAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+export type DeviceType = 'windows' | 'mac' | 'linux' | 'android' | 'android_tablet' | 'iphone' | 'ipad' | 'unknown'
+export type BrowserName = 'chrome' | 'edge' | 'safari' | 'firefox' | 'opera' | 'samsung' | 'unknown'
+type DeviceDetection = {device_type: DeviceType; browser_name: BrowserName}
+export type DeviceSummary = {browser_code: string; current: boolean; registered_at: string; device_type: DeviceType | null; browser_name: BrowserName | null; nickname: string | null}
+const deviceTypes = ['windows','mac','linux','android','android_tablet','iphone','ipad','unknown']
+const browserNames = ['chrome','edge','safari','firefox','opera','samsung','unknown']
+export function detectDevice(nav: Pick<Navigator,'userAgent'|'platform'|'maxTouchPoints'> | undefined = globalThis.navigator): DeviceDetection {
+  const ua = nav?.userAgent || '', platform = nav?.platform || ''
+  const device_type: DeviceType = /iPad/i.test(ua) || (/Mac/i.test(platform || ua) && (nav?.maxTouchPoints || 0) > 1) ? 'ipad'
+    : /iPhone|iPod/i.test(ua) ? 'iphone' : /Android/i.test(ua) ? (/Mobile/i.test(ua) ? 'android' : 'android_tablet')
+    : /Windows/i.test(ua) ? 'windows' : /Macintosh|Mac OS X/i.test(ua) ? 'mac' : /Linux|CrOS/i.test(ua) ? 'linux' : 'unknown'
+  const browser_name: BrowserName = /Edg(?:e|A|iOS)?\//i.test(ua) ? 'edge' : /OPR\/|OPiOS\//i.test(ua) ? 'opera'
+    : /SamsungBrowser\//i.test(ua) ? 'samsung' : /Firefox\/|FxiOS\//i.test(ua) ? 'firefox'
+    : /Chrome\/|CriOS\//i.test(ua) ? 'chrome' : /Safari\//i.test(ua) && /Version\//i.test(ua) ? 'safari' : 'unknown'
+  return {device_type, browser_name}
+}
+function readDeviceSummaries(value: unknown, occupied: number, code: string): DeviceSummary[] | undefined {
+  if (!Array.isArray(value) || value.length !== occupied || value.length > 3) return undefined
+  if (!value.every(d => d && typeof d === 'object' && /^[a-f0-9]{8}$/i.test(d.browser_code)
+      && typeof d.current === 'boolean' && typeof d.registered_at === 'string' && Number.isFinite(Date.parse(d.registered_at))
+      && (d.device_type === null || deviceTypes.includes(d.device_type))
+      && (d.browser_name === null || browserNames.includes(d.browser_name))
+      && (d.nickname === null || (typeof d.nickname === 'string' && d.nickname.length <= 80)))) return undefined
+  if (value.filter(d=>d.current).length !== 1 || value.find(d=>d.current)?.browser_code !== code) return undefined
+  return value
+}
 type DeviceManagement = {
   occupied: number; limit: number; remaining: number; browser_code: string;
   release_available: boolean; release_available_at: string | null;
+  devices?: DeviceSummary[];
 }
 function readDeviceManagement(value: unknown): DeviceManagement | null {
   if (!value || typeof value !== 'object') return null
@@ -24,7 +51,7 @@ function readDeviceManagement(value: unknown): DeviceManagement | null {
       !/^[a-f0-9]{8}$/i.test(data.browser_code) || typeof data.release_available !== 'boolean' ||
       (data.release_available ? data.release_available_at !== null :
         typeof data.release_available_at !== 'string' || !Number.isFinite(Date.parse(data.release_available_at)))) return null
-  return data
+  return {...data, devices: readDeviceSummaries(data.devices, data.occupied, data.browser_code)}
 }
 type DeviceCapacity = { occupied: number; limit: number; entitlement_active: true }
 export type DeviceLimitNotice = { capacity: DeviceCapacity | null }
@@ -272,7 +299,8 @@ export class BuyerClient {
     try {
       let deviceId = this.device()?.deviceId ?? this.read(DEVICE_ID_KEY)
       if (!deviceId || !uuidPattern.test(deviceId)) { deviceId = this.newId(); this.write(DEVICE_ID_KEY, deviceId) }
-      const data = await this.request('/access/devices', { claim_session: proof, device_id: deviceId })
+      const profile = detectDevice()
+      const data = await this.request('/access/devices', { claim_session: proof, device_id: deviceId, ...(profile.device_type !== 'unknown' || profile.browser_name !== 'unknown' ? {profile} : {}) })
       if (!tokenPattern.test(data.device_credential) || Date.parse(data.credential_expires_at) <= this.now() || !Number.isFinite(Date.parse(data.credential_expires_at))) throw new Error()
       this.write(DEVICE_KEY, JSON.stringify({ deviceId, credential: data.device_credential, expiresAt: data.credential_expires_at }))
       await this.revalidate()
@@ -287,6 +315,20 @@ export class BuyerClient {
       this.update({ full: false, deviceManagement: null, message: error instanceof BuyerError && error.status === 409 ? 'device_limit' :
         error instanceof BuyerError && [400, 401, 403].includes(error.status) ? 'link_expired' : 'unavailable' })
     } finally { this.update({ busy: false }) }
+  }
+  async saveDeviceProfile(nickname: string): Promise<boolean> {
+    const d = this.device()
+    if (!d || !this.state.full || this.state.busy) return false
+    this.update({busy:true})
+    try {
+      await this.request('/access/device-profile', {...detectDevice(), nickname: nickname.trim() || null},
+        {Authorization: 'Bearer ' + d.credential, 'X-Device-Id': d.deviceId})
+      await this.revalidate()
+      return this.state.full
+    } catch (error) {
+      if (error instanceof BuyerError && [401,403].includes(error.status)) await this.revalidate()
+      return false
+    } finally { this.update({busy:false}) }
   }
   suspend() { this.deny(this.device() || this.state.full ? 'checking' : this.state.message) }
   dispose() { ++this.revision; clearTimeout(this.expiryTimer) }

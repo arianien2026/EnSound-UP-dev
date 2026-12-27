@@ -25,3 +25,8 @@ class AuthorizedDevice(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     credential_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # Optional, display-only metadata; never used to authorize access.
+    device_type: Mapped[str | None] = mapped_column(String(16))
+    browser_name: Mapped[str | None] = mapped_column(String(16))
+    nickname: Mapped[str | None] = mapped_column(String(40))
