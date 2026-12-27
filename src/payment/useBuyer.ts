@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BuyerClient } from './BuyerClient.js'
-import { initialClaim } from './bootstrap.js'
+import { initialClaim, initialResume } from './bootstrap.js'
 export function useBuyer(enabled = true) {
   const [client] = useState(() => {
     const production = import.meta.env.MODE === 'production-site'
@@ -10,7 +10,7 @@ export function useBuyer(enabled = true) {
     try {
       const loopback = import.meta.env.DEV && !production && ['localhost', '127.0.0.1'].includes(new URL(api).hostname)
       if (new URL(api).origin !== expected && !loopback) return null
-      return new BuyerClient(api, window.localStorage, undefined, undefined, undefined, production ? 'production' : 'stage')
+      return new BuyerClient(api, window.localStorage, undefined, undefined, undefined, production ? 'production' : 'stage', initialClaim ? null : initialResume)
     } catch {
       return null
     }
@@ -19,7 +19,7 @@ export function useBuyer(enabled = true) {
   useEffect(() => {
     if (!enabled || !client) return
     const unsubscribe = client.subscribe(() => setState(client.state))
-    void client.start(initialClaim)
+    void client.start(initialClaim, initialResume)
     const check = () => { if (document.visibilityState !== 'hidden') { void client.revalidate(); void client.refreshOrder() } }
     const visibility = () => { if (document.visibilityState === 'hidden') client.suspend(); else check() }
     const offline = () => client.suspend()

@@ -4,6 +4,7 @@ import os
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi import HTTPException
 
@@ -22,7 +23,7 @@ NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 def pending_order() -> Order:
-    return Order(status="pending", expires_at=NOW + timedelta(hours=2), email_verified_at=None)
+    return Order(id=uuid4(), status="pending", expires_at=NOW + timedelta(hours=2), email_verified_at=None)
 
 
 class FakeSession:
@@ -125,11 +126,11 @@ class VerificationTests(unittest.TestCase):
 
     def test_verify_endpoint_commits_then_rejects_reuse(self) -> None:
         now = datetime.now(timezone.utc)
-        order = Order(status="pending", expires_at=now + timedelta(hours=2))
+        order = Order(id=uuid4(), status="pending", expires_at=now + timedelta(hours=2))
         token = issue_verification_token(order, now)
         session = FakeSession(order)
         with patch("app.api.orders.get_session_factory", return_value=lambda: session):
-            self.assertEqual(verify_email(VerifyEmailRequest(token=token)), {"status": "email_verified"})
+            self.assertEqual(verify_email(VerifyEmailRequest(token=token)), {"status": "email_verified", "order_id": str(order.id)})
             with self.assertRaises(HTTPException) as caught:
                 verify_email(VerifyEmailRequest(token=token))
         self.assertTrue(session.committed)

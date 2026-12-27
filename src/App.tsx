@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import posthog from 'posthog-js'
 import { BuyerPanel, DeviceLimitAlert } from './payment/BuyerPanel'
 import { useBuyer } from './payment/useBuyer'
-import { initialClaim } from './payment/bootstrap'
+import { initialClaim, initialResume } from './payment/bootstrap'
 import { lookupCmudictWord } from './pronunciation/cmudictLookup'
 import type { WordPronunciation } from './pronunciation/pronunciationTypes'
 
@@ -318,7 +318,7 @@ const isFull = buyer.full
 type PaywallReason = 'repeat' | 'questions' | null
 
 const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
-  const [showProductInfo, setShowProductInfo] = useState(Boolean(initialClaim) || Boolean(buyer.client?.state.orderId))
+  const [showProductInfo, setShowProductInfo] = useState(Boolean(initialClaim || initialResume) || Boolean(buyer.client?.state.orderId))
   // A hosted Stage order is restored asynchronously from the verified scope.
   const restoredOrder = buyer.client?.state.orderId
   useEffect(() => { if (restoredOrder && !isFull) setShowProductInfo(true) }, [restoredOrder])
@@ -1251,7 +1251,7 @@ function nextChallengeQuestion() {
               ×
             </button>
           </div>
-          {buyer.client ? <BuyerPanel client={buyer.client} isZh={isZh} onClose={() => setShowProductInfo(false)} /> :
+          {buyer.client ? <BuyerPanel client={buyer.client} initialPurchase={Boolean(initialResume)} isZh={isZh} onClose={() => setShowProductInfo(false)} /> :
             <p role="status">{t('目前無法連接授權服務，請稍後重試。', 'Access service is unavailable. Please try again later.')}</p>}
           <p style={{ margin: 0, fontSize: '0.92rem' }}>
             {t('客服：', 'Support: ')}

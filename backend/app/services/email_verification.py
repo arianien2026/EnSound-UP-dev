@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -30,7 +31,7 @@ def is_payment_eligible(order: Order | None, now: datetime | None = None) -> boo
     )
 
 
-def consume_verification_token(session: Session, token: str, now: datetime) -> bool:
+def consume_verification_token(session: Session, token: str, now: datetime) -> UUID | None:
     digest = hashlib.sha256(token.encode("ascii")).hexdigest()
     # The row lock serializes simultaneous clicks; a consumed digest cannot match again.
     order = session.execute(
@@ -44,9 +45,9 @@ def consume_verification_token(session: Session, token: str, now: datetime) -> b
         or order.email_verification_expires_at is None
         or order.email_verification_expires_at <= now
     ):
-        return False
+        return None
     require_scoped_order(order.entitlement_email, order.purchase_key)
     order.email_verified_at = now
     order.email_verification_token_hash = None
     order.email_verification_expires_at = None
-    return True
+    return order.id

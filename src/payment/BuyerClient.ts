@@ -75,9 +75,34 @@ export function consumeClaim(location: Pick<Location, 'hash' | 'pathname' | 'sea
   if (value !== null) history.replaceState(null, '', location.pathname + location.search)
   return value === null ? null : tokenPattern.test(value) ? value : 'invalid'
 }
+export function consumeResumeOrder(location: Pick<Location, 'hash' | 'pathname' | 'search'>,
+    history: Pick<History, 'replaceState'>): string | null {
+  const params = new URLSearchParams(location.hash.slice(1))
+  const value = params.get('resume_order')
+  if (value === null) return null
+  params.delete('resume_order')
+  const hash = params.toString()
+  history.replaceState(null, '', location.pathname + location.search + (hash ? '#' + hash : ''))
+  return uuidPattern.test(value) ? value : null
+}
 const STAGE_INVITE_KEY = 'ensound-stage-buyer-invite-v1'
+// Development-only cross-tab handoff, never a buyer or device credential.
+// The server still checks the exact invitation and its own expiry.
+const STAGE_HANDOFF_KEY = 'ensound-dev-stage-handoff-v1'
+const STAGE_HANDOFF_MS = 60 * 60 * 1000
+function readStageHandoff(store: StorageLike | undefined, now: number): string {
+  try {
+    const raw = store?.getItem(STAGE_HANDOFF_KEY)
+    if (!raw) return ''
+    const d = JSON.parse(raw)
+    if (/^[a-f0-9]{64}$/.test(d.invite) && Number.isFinite(d.expiresAt) &&
+        d.expiresAt > now && d.expiresAt <= now + STAGE_HANDOFF_MS) return d.invite
+    store?.removeItem(STAGE_HANDOFF_KEY)
+  } catch { /* Storage or record unavailable. */ }
+  return ''
+}
 export function consumeStageInvite(location: Pick<Location, 'hash' | 'pathname' | 'search'>,
-    history: Pick<History, 'replaceState'>, store: StorageLike): void {
+    history: Pick<History, 'replaceState'>, store: StorageLike, handoff?: StorageLike, now = Date.now()): void {
   const params = new URLSearchParams(location.hash.slice(1))
   const invite = params.get('stage_test')
   if (invite === null) return
@@ -88,6 +113,10 @@ export function consumeStageInvite(location: Pick<Location, 'hash' | 'pathname' 
     store.removeItem(STAGE_INVITE_KEY)
     if (/^[a-f0-9]{64}$/.test(invite)) store.setItem(STAGE_INVITE_KEY, invite)
   } catch { /* Do not enable requests without storage. */ }
+  try {
+    handoff?.removeItem(STAGE_HANDOFF_KEY)
+    if (/^[a-f0-9]{64}$/.test(invite)) handoff?.setItem(STAGE_HANDOFF_KEY, JSON.stringify({invite, expiresAt: now + STAGE_HANDOFF_MS}))
+  } catch { /* Same-tab invitation still works without shared storage. */ }
 }
 export class BuyerClient {
   private listeners = new Set<() => void>()
@@ -97,13 +126,14 @@ export class BuyerClient {
   private hostedStage = false
   private language = "zh-Hant"
   private orderRefresh = 0
+  private resumeOrder: string | null = null
   setLanguage(isZh: boolean) { this.language = isZh ? "zh-Hant" : "en" }
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
   state: BuyerState = { stageWindow: 'not_applicable', orderCheck: 'idle', full: false, deviceLimit: null, deviceManagement: null, busy: false, message: 'free', orderId: null,
     orderStatus: '', emailVerified: false, checkoutIssued: null, amount: null }
   constructor(private base: string, private store: StorageLike,
     private fetcher: typeof fetch = fetch, private now = () => Date.now(),
-    private newId = () => crypto.randomUUID(), readonly paymentMode: PaymentMode = 'stage') {
+    private newId = () => crypto.randomUUID(), readonly paymentMode: PaymentMode = 'stage', initialResume: string | null = null) {
     const u = new URL(base)
     const development = u.origin === 'https://ensound-up-dev.onrender.com' ||
       (u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname))
@@ -116,7 +146,7 @@ export class BuyerClient {
     if (this.hostedStage) this.state.stageWindow = 'checking'
     if (paymentMode === 'stage' && typeof window !== 'undefined') {
       try {
-        const savedInvite = window.sessionStorage.getItem(STAGE_INVITE_KEY) || ''
+        const savedInvite = (this.hostedStage ? readStageHandoff(window.localStorage, this.now()) : '') || window.sessionStorage.getItem(STAGE_INVITE_KEY) || ''
         if (/^[a-f0-9]{64}$/.test(savedInvite)) this.stageInvite = savedInvite
       } catch { /* No invitation, no direct test access. */ }
     }
@@ -126,6 +156,10 @@ export class BuyerClient {
     } catch { /* Ignore invalid local notice. */ }
     const orderId = this.read(ORDER_KEY)
     if (!this.hostedStage && orderId && uuidPattern.test(orderId)) this.state.orderId = orderId
+    if (initialResume && uuidPattern.test(initialResume) && !this.hostedStage) {
+      this.state.orderId = initialResume
+      this.state.orderCheck = 'checking'
+    }
   }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn) } }
   private update(values: Partial<BuyerState>) { this.state = { ...this.state, ...values }; this.listeners.forEach(fn => fn()) }
@@ -190,8 +224,7 @@ export class BuyerClient {
     clearTimeout(this.expiryTimer)
     this.update({ full: false, deviceManagement: null, message })
   }
-  // Stage invitation is kept only in sessionStorage. A scoped order is recovered
-  // from the authoritative scope, never from another test's local order pointer.
+  // A scoped order is recovered from the authoritative scope, never from another test's local order pointer.
   async checkStageWindow(): Promise<boolean> {
     if (!this.hostedStage) return true
     this.update({stageWindow:'checking'})
@@ -200,7 +233,12 @@ export class BuyerClient {
       if (data.status !== 'ready' && data.status !== 'unscoped') throw new Error('Invalid test status')
       if (data.status === 'ready' && !(data.order_id === null || typeof data.order_id === 'string' && uuidPattern.test(data.order_id))) throw new Error('Invalid test order')
       const localOrder = this.read(ORDER_KEY)
-      const orderId = data.status === 'ready' ? data.order_id : localOrder && uuidPattern.test(localOrder) ? localOrder : null
+      if (data.status === 'ready' && this.resumeOrder && data.order_id !== this.resumeOrder) {
+        ++this.orderRefresh
+        this.update({stageWindow:'denied',orderId:null,orderStatus:'',emailVerified:false,checkoutIssued:null,amount:null,orderCheck:'denied'})
+        return false
+      }
+      const orderId = data.status === 'ready' ? data.order_id : this.resumeOrder || (localOrder && uuidPattern.test(localOrder) ? localOrder : null)
       if (orderId !== this.state.orderId) {
         ++this.orderRefresh
         this.update({orderId, orderStatus:'', emailVerified:false, checkoutIssued:null, amount:null, orderCheck:orderId?'checking':'idle'})
@@ -212,9 +250,13 @@ export class BuyerClient {
       return false
     }
   }
-  async start(claim: string | null = null) {
+  async start(claim: string | null = null, resume: string | null = null) {
     if (this.booted) return
     this.booted = true
+    this.resumeOrder = !claim && resume && uuidPattern.test(resume) ? resume : null
+    if (this.resumeOrder && !this.hostedStage) {
+      this.update({orderId:this.resumeOrder, orderStatus:'', emailVerified:false, checkoutIssued:null, amount:null,orderCheck:'checking'})
+    }
     const stageCheck = this.checkStageWindow()
     if (claim) { await stageCheck; await this.acceptClaim(claim) }
     else { await this.revalidate(); await stageCheck }
@@ -325,6 +367,11 @@ export class BuyerClient {
       const data = await this.request('/orders/' + orderId + '/status')
       if (refresh !== this.orderRefresh || this.state.orderId !== orderId) return
       if (typeof data.email_verified !== 'boolean' || !['pending', 'expired', 'paid', 'refund_pending', 'refunded', 'cancelled'].includes(data.status)) throw new Error()
+      // A fragment is a navigation hint, never proof of payment or email verification.
+      if (this.resumeOrder === orderId && data.email_verified) {
+        if (this.state.stageWindow !== 'ready') { try { this.write(ORDER_KEY, orderId) } catch { /* The current tab can continue without persistence. */ } }
+        this.resumeOrder = null
+      }
       this.update({ orderCheck:'ready', emailVerified: data.email_verified, orderStatus: data.status,
         checkoutIssued: this.state.checkoutIssued === true || data.checkout_issued === true ? true : data.checkout_issued === false ? false : null,
         amount: [88, 99, 199].includes(data.amount) && data.currency === 'TWD' ? data.amount : null,
@@ -364,8 +411,14 @@ export class BuyerClient {
   async claimEmail(email: string) {
     if (this.state.busy || !email.trim()) return
     this.update({ busy: true })
-    try { await this.request('/access/email-links', { email: email.trim() }); this.update({ message: 'claim_sent' }) }
-    catch (error) { this.update({ message: error instanceof BuyerError && [401,403].includes(error.status) ? 'purchase_denied' : 'unavailable' }) }
+    try {
+      if (this.hostedStage && !await this.checkStageWindow()) { this.update({message:'claim_invite_unavailable'}); return }
+      await this.request('/access/email-links', { email: email.trim() }); this.update({ message: 'claim_sent' })
+    }
+    catch (error) {
+      const denied = error instanceof BuyerError && [401,403].includes(error.status)
+      this.update({ message: denied ? 'claim_denied' : error instanceof BuyerError && error.status === 429 ? 'claim_rate_limited' : 'claim_unavailable' })
+    }
     finally { this.update({ busy: false }) }
   }
   async acceptClaim(proof: string) {

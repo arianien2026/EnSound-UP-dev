@@ -329,9 +329,9 @@ def _online_response(status) -> JSONResponse:
     }, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
-_CLAIM_PAGE = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+_CLAIM_PAGE = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/orders/verify-email.css">
 <title>EnSound UP access confirmation</title></head><body><main><h1>EnSound UP</h1>
-<p id="status">請確認 Email 後返回 EnSound UP 啟用此裝置。 / Confirm email to activate this device.</p>
+<p id="status" class="verify-status info" role="status" aria-live="polite">請確認 Email 後返回 EnSound UP 啟用此裝置。 / Confirm email to activate this device.</p>
 <button id="confirm" type="button" disabled>確認並繼續 / Confirm and continue</button></main>
 <script src="/access/claim.js" defer></script></body></html>"""
 
@@ -341,8 +341,8 @@ _CLAIM_SCRIPT = """(() => {
   history.replaceState(null, '', location.pathname);
   const button = document.getElementById('confirm');
   const status = document.getElementById('status');
-  if (!token) { status.textContent = '連結無效或已過期 / Invalid or expired link'; return; }
-  if (!appUrl) { status.textContent = '目前無法啟用裝置 / Device activation unavailable'; return; }
+  if (!token) { status.className = 'verify-status error'; status.textContent = '連結無效或已過期 / Invalid or expired link'; return; }
+  if (!appUrl) { status.className = 'verify-status warning'; status.textContent = '目前無法啟用裝置 / Device activation unavailable'; return; }
   button.disabled = false;
   let claimSession = null;
   button.addEventListener('click', async () => {
@@ -354,7 +354,7 @@ _CLAIM_SCRIPT = """(() => {
           body: JSON.stringify({token}), cache: 'no-store'
         });
         if (result.status === 400) {
-          status.textContent = '連結無效或已過期 / Invalid or expired link';
+          status.className = 'verify-status error'; status.textContent = '連結無效或已過期 / Invalid or expired link';
           return;
         }
         if (!result.ok) throw Error();
@@ -364,7 +364,7 @@ _CLAIM_SCRIPT = """(() => {
       }
       location.replace(appUrl + '#access_claim=' + encodeURIComponent(claimSession));
     } catch (_) {
-      status.textContent = '目前無法啟用裝置，請稍後再試 / Activation unavailable; please retry';
+      status.className = 'verify-status warning'; status.textContent = '目前無法啟用裝置，請稍後再試 / Activation unavailable; please retry';
       button.disabled = false;
     }
   });
@@ -386,9 +386,9 @@ def claim_script() -> Response:
                     media_type="application/javascript", headers=_PAGE_HEADERS)
 
 
-_RELEASE_PAGE = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+_RELEASE_PAGE = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/orders/verify-email.css">
 <title>EnSound UP device release</title></head><body><main><h1>EnSound UP</h1>
-<p id="status">確認 Email 後可選擇要釋放的裝置。 / Confirm your email to select a device.</p>
+<p id="status" class="verify-status info" role="status" aria-live="polite">確認 Email 後可選擇要釋放的裝置。 / Confirm your email to select a device.</p>
 <button id="confirm" type="button" disabled>確認 Email / Confirm email</button>
 <ul id="devices"></ul></main><script src="/access/release.js" defer></script></body></html>"""
 
@@ -398,7 +398,7 @@ _RELEASE_SCRIPT = """(() => {
   const button = document.getElementById('confirm');
   const status = document.getElementById('status');
   const list = document.getElementById('devices');
-  if (!token) { status.textContent = '連結無效或已過期 / Invalid or expired link'; return; }
+  if (!token) { status.className = 'verify-status error'; status.textContent = '連結無效或已過期 / Invalid or expired link'; return; }
   button.disabled = false;
   button.addEventListener('click', async () => {
     button.disabled = true;
@@ -415,6 +415,7 @@ _RELEASE_SCRIPT = """(() => {
       });
       if (!devices.ok) throw new Error('unavailable');
       const data = await devices.json();
+      status.className = 'verify-status info';
       status.textContent = data.devices.length ? '選擇要釋放的裝置 / Select a device to release'
         : '沒有可釋放的裝置 / No active devices';
       for (const item of data.devices) {
@@ -436,6 +437,7 @@ _RELEASE_SCRIPT = """(() => {
               method: 'POST', headers, cache: 'no-store'
             });
             if (!released.ok) {
+              status.className = 'verify-status ' + (released.status === 409 ? 'warning' : 'error');
               status.textContent = released.status === 409
                 ? '30 天內只能釋放一台裝置 / One release per 30 days'
                 : '無法釋放裝置 / Device release unavailable';
@@ -443,15 +445,15 @@ _RELEASE_SCRIPT = """(() => {
               return;
             }
             list.replaceChildren();
-            status.textContent = '裝置已釋放 / Device released';
+            status.className = 'verify-status success'; status.textContent = '裝置已釋放 / Device released';
           } catch (_) {
-            status.textContent = '移除結果不明，請先回原瀏覽器重新驗證，勿重複操作。 / Result unknown. Recheck access before retrying.';
+            status.className = 'verify-status warning'; status.textContent = '移除結果不明，請先回原瀏覽器重新驗證，勿重複操作。 / Result unknown. Recheck access before retrying.';
           }
         });
         row.appendChild(action);
         list.appendChild(row);
       }
-    } catch (_) { status.textContent = '連結無效或暫時無法使用 / Link unavailable'; }
+    } catch (_) { status.className = 'verify-status warning'; status.textContent = '連結無效或暫時無法使用 / Link unavailable'; }
   }, {once: true});
 })();"""
 

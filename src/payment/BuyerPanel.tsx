@@ -4,10 +4,14 @@ export const messages: Record<string, [string, string]> = {
   free: ['目前使用免費版。已購買者可要求啟用信。', 'Free access. Already purchased? Request an access email.'],
   device_missing: ['此瀏覽器沒有可驗證的裝置憑證。已付款者可用原購買信箱要求啟用信。', 'No device credential was found in this browser. Already paid? Request an access email using your purchase email.'],
   checking: ['正在驗證使用權，暫以免費版使用。', 'Checking access; Free remains available.'],
-  verify_email: ['請開啟驗證信，再返回此頁確認 Email。', 'Open your verification email, then check again here.'],
+  verify_email: ['請開啟驗證信，驗證後將在目前視窗接續付款。', 'Open your verification email to continue payment in that tab.'],
   ready_checkout: ['Email 已驗證，可前往綠界測試結帳。', 'Email verified. ECPay Stage checkout is available.'],
   pending: ['付款確認中，尚未開通完整版。', 'Payment pending. Full Access has not been activated.'],
   paid_claim: ['後端已確認付款。請要求啟用信以授權此裝置。', 'Payment confirmed by the backend. Request an access email for this device.'],
+  claim_invite_unavailable: ['測試資格尚未確認，未寄出啟用信。已付款者不必再次購買。', 'Test invitation not verified; no access email was requested. Do not purchase again.'],
+  claim_denied: ['啟用信申請未獲受理。若已付款，請勿再次購買；請確認原購買信箱或聯絡客服。', 'Access email request was not accepted. If already paid, do not purchase again; check your purchase email or contact support.'],
+  claim_rate_limited: ['啟用信申請次數暫達上限，請稍後重試。無需再次付款。', 'Access email request limit reached. Wait before retrying. Do not pay again.'],
+  claim_unavailable: ['暫時無法確認啟用信是否寄出。請先查收信箱，勿重複申請或付款。', 'Cannot confirm whether the access email was sent. Check your inbox before retrying; do not pay again.'],
   claim_sent: ['已收到啟用信申請。請查看信箱，重寄需間隔 10 分鐘。', 'Access email request received. Check your inbox and wait 10 minutes before requesting again.'],
   active: ['此裝置已由後端驗證，完整版已啟用。', 'This device is verified. Full Access is active.'],
   denied: ['使用權無效或已撤銷，已回到免費版。', 'Access is invalid or revoked. Free access restored.'],
@@ -50,12 +54,12 @@ export function DeviceLimitAlert({ notice, onManage, onDismiss, isZh = true }: {
   </aside>
 }
 
-export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClient; isZh?: boolean; onClose?: () => void }) {
+export function BuyerPanel({ client, isZh = true, onClose, initialPurchase = false }: { client: BuyerClient; isZh?: boolean; onClose?: () => void; initialPurchase?: boolean }) {
   const t = (zh: string, en: string) => isZh ? zh : en
   useEffect(() => { client.setLanguage(isZh) }, [client, isZh])
   const [state, setState] = useState(client.state)
   const [view, setView] = useState<View>(() => client.state.deviceLimit ? 'devices' :
-    client.state.orderId ? 'purchase' : 'home')
+    (client.state.orderId || initialPurchase) ? 'purchase' : 'home')
   const [quote, setQuote] = useState<PriceQuote | null>(null)
   const quoteSequence = useRef(0)
   const refreshQuote = () => {
@@ -116,7 +120,11 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
   const releaseTime = devices?.release_available_at
     ? new Date(devices.release_available_at).toLocaleString(isZh ? 'zh-TW' : 'en', { timeZoneName: 'short' }) : null
   const emailField = (label: string) => <label>{label}<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label>
-  const status = (zh: string, en: string) => <p className="buyer-status" role="status" aria-live="polite">{t(zh,en)}</p>
+  type Tone = 'info' | 'success' | 'warning' | 'error'
+  const messageTone: Tone = ['active','ready_checkout','paid_claim','claim_sent','release_requested'].includes(state.message) ? 'success' :
+    ['unavailable','claim_invite_unavailable','claim_unavailable','claim_rate_limited','purchase_rate_limited','checking','pending','device_missing','expired','release_unavailable'].includes(state.message) ? 'warning' :
+    ['denied','claim_denied','link_expired','purchase_denied','email_mismatch','order_closed'].includes(state.message) ? 'error' : 'info'
+  const status = (zh: string, en: string, tone: Tone = 'info') => <p className={`buyer-status buyer-status-${tone}`} role="status" aria-live="polite">{t(zh,en)}</p>
   const rules = <details className="buyer-details">
     <summary>{t('裝置與啟用說明', 'Device and activation help')}</summary>
     <p>{t('一次購買可在 3 個瀏覽器環境使用。Chrome、Edge、Safari 或不同瀏覽器設定檔各占一個名額。請使用一般模式及相同設定檔；清除網站資料可能需要重新啟用，舊名額仍占用。',
@@ -141,20 +149,23 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
       {current === 'home' && <>
         <h3>{t('EnSound UP 完整版','EnSound UP Full Access')}</h3>
         {status(state.message === 'unavailable' ? '暫時無法驗證。已購買者請先重新驗證，不需重新購買。' : msg[0],
-          state.message === 'unavailable' ? 'Access is temporarily unavailable. If you purchased already, recheck instead of buying again.' : msg[1])}
+          state.message === 'unavailable' ? 'Access is temporarily unavailable. If you purchased already, recheck instead of buying again.' : msg[1], messageTone)}
+        <p className="buyer-step-label">{t('1. 先購買','1. Purchase first')}</p>
         <button className="buyer-choice buyer-purple" type="button" disabled={state.busy} onClick={() => navigate('purchase')}>
           <strong>{existingOrder ? t('繼續既有訂單','Continue existing order') : t('第一次購買','First-time purchase')}</strong>
-          <span>{t('購買並解鎖所有課程','Unlock all courses')}</span>
+          <span>{t('進入付費流程','Start the payment process')}</span>
         </button>
+        <p className="buyer-step-label">{t('2. 再啟用','2. Then activate')}</p>
         <button className="buyer-choice buyer-blue" type="button" disabled={state.busy} onClick={() => navigate('activate')}>
-          <strong>{t('我已購買，啟用完整版','Already purchased? Activate Full Access')}</strong>
-          <span>{t('換手機、換電腦或重新啟用','New phone, computer or reactivation')}</span>
+          <strong>{t('我已付費，需啟用完整版','Already paid? Activate Full Access')}</strong>
+          <span>{t('第一次啟用／重新啟用／換手機／換電腦','First activation / reactivation / new phone / new computer')}</span>
         </button>
         <button className="buyer-choice" type="button" disabled={state.busy} onClick={() => navigate('devices')}>
           <strong>{t('管理我的裝置','Manage my devices')}</strong>
           <span>{t('查看名額或移除舊裝置','Check slots or remove an unused device')}</span>
         </button>
-        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證此裝置','Recheck this device')}</button>
+        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證完整版授權','Recheck Full Access')}</button>
+        <p className="buyer-recheck-help">{t('此瀏覽器曾啟用完整版，但目前顯示免費版時使用。','Use when this browser was activated but now shows Free.')}</p>
       </>}
       {current === 'purchase' && <>
         <h3>{t('購買完整版','Purchase Full Access')}</h3>{progress}
@@ -170,61 +181,67 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
           </> : status('正在取得價格或暫時無法取得報價。','Loading price or quote unavailable.')}
           <p>{t('價格可能變動，付款前請確認實際訂單金額。','Prices may change. Confirm your order total before paying.')}</p>
         </div>}
-        {stageBlocked && <div role="alert" className="buyer-status">
+        {stageBlocked && <div role="alert" className={state.stageWindow === 'denied' ? 'buyer-status buyer-status-error' : 'buyer-status buyer-status-warning'}>
           <p>{stageHelp[0]}</p>
           {state.stageWindow === 'unavailable' && <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>void client.checkStageWindow().then(ok=>{if(ok)void client.refreshOrder()})}>{t('重新檢查測試資格','Recheck test invitation')}</button>}
         </div>}
         {!stageBlocked && lastAction === 'purchase' && (checkoutError || ['unavailable','email_mismatch','purchase_denied','purchase_rate_limited'].includes(state.message)) &&
           status(state.message === 'unavailable' && !existingOrder && !checkoutError
             ? t('尚未確認訂單是否建立。請勿更換信箱重複下單；可確認同一次申請。','Order creation not confirmed. Do not order again using a different email; check the same attempt.')
-            : msg[0], state.message === 'unavailable' && !existingOrder && !checkoutError ? 'Order creation not confirmed. Do not order again using a different email; check the same attempt.' : msg[1])}
+            : msg[0], state.message === 'unavailable' && !existingOrder && !checkoutError ? 'Order creation not confirmed. Do not order again using a different email; check the same attempt.' : msg[1], checkoutError ? 'warning' : messageTone)}
         <p className="buyer-policy">{t('綠界線上付款。購買後 7 日內可聯絡客服提出退款申請；退款申請登記後，立即停止完整版使用。','Online payment by ECPay. Contact support within 7 days of purchase to request a refund. Access stops as soon as the refund request is recorded.')}</p>
         {!existingOrder ? <>
           <p className="buyer-note">{t('為避免信箱輸入錯誤，請輸入兩次電子郵件地址，以便順利收到驗證及啟用信。','Enter your email twice to avoid mistakes and receive verification and activation emails.')}</p>
           {emailField(t('購買信箱','Purchase email'))}
           <label>{t('再次確認 Email','Confirm email')}<input type="email" autoComplete="off" value={confirmation} onChange={e=>setConfirmation(e.target.value)} /></label>
-          {confirmation && email.trim() !== confirmation.trim() && status('兩次信箱不一致，請重新確認。','Email addresses do not match.') }
+          {confirmation && email.trim() !== confirmation.trim() && status('兩次信箱不一致，請重新確認。','Email addresses do not match.','error') }
           <button className="buyer-primary buyer-purple" type="button" disabled={stageBlocked || state.busy || !quote || !email.trim() || email.trim() !== confirmation.trim()} onClick={()=>{setLastAction('purchase');setCheckoutError(false);void client.createOrder(email,confirmation).then(refreshQuote)}}>{state.busy && lastAction === 'purchase' ? t('正在處理訂單與驗證信…','Preparing order and verification email…') : t('建立訂單並寄驗證信','Create order and send verification email')}</button>
-          {state.busy && lastAction === 'purchase' && status('請稍候，無須再次點擊。','Please wait. No need to click again.')}
+          {state.busy && lastAction === 'purchase' && status('請稍候，無須再次點擊。','Please wait. No need to click again.','warning')}
+          {!state.busy && stageBlocked && <p className="buyer-note">{t('測試資格未確認，暫不能建立訂單。','Test invitation must be verified before creating an order.')}</p>}
+          {!state.busy && !stageBlocked && !quote && <p className="buyer-note">{t('正在確認價格，取得報價後即可操作。','Checking price; the button will be available when the quote is ready.')}</p>}
         </> : <>
           <p className="buyer-note">{t('繼續既有訂單','Continuing existing order')} · {state.orderId?.slice(0,8)}</p>
           {state.amount !== null && <p className="buyer-order-total">{t('訂單金額','Order total')}: <strong>NT${state.amount}</strong></p>}
           {stageBlocked ? null : state.orderCheck !== 'ready' ? <>
               {status(state.orderCheck === 'denied' ? '無法確認這筆舊訂單。請聯絡客服，不要重新付款。' : state.orderCheck === 'unavailable' ? '暫時無法確認原訂單，請勿重新付款或寄信。' : '正在確認原訂單進度…',
-                state.orderCheck === 'denied' ? 'This saved order could not be verified. Contact support; do not pay again.' : state.orderCheck === 'unavailable' ? 'Cannot confirm the original order. Do not pay or send email again.' : 'Checking the original order…')}
+                state.orderCheck === 'denied' ? 'This saved order could not be verified. Contact support; do not pay again.' : state.orderCheck === 'unavailable' ? 'Cannot confirm the original order. Do not pay or send email again.' : 'Checking the original order…', state.orderCheck === 'denied' ? 'error' : state.orderCheck === 'unavailable' ? 'warning' : 'info')}
               <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>void client.refreshOrder()}>{t('重新確認原訂單','Check original order')}</button>
-            </> : refund ? status(state.orderStatus === 'refund_pending' ? '退款處理中，完整版已停止使用。' : '此訂單已退款。', state.orderStatus === 'refund_pending' ? 'Refund pending. Full Access is suspended.' : 'This order has been refunded.') :
+            </> : refund ? status(state.orderStatus === 'refund_pending' ? '退款處理中，完整版已停止使用。' : '此訂單已退款。', state.orderStatus === 'refund_pending' ? 'Refund pending. Full Access is suspended.' : 'This order has been refunded.','warning') :
             state.checkoutIssued === true ? <>
-              {status('已開始付款，正在確認原訂單。請勿再次付款或重新下單。若付款未完成或出現錯誤，請聯絡客服查核原交易。','Payment was initiated. Checking the original order. Do not pay or order again. Contact support if interrupted or an error occurred.')}
+              {status('已開始付款，正在確認原訂單。請勿再次付款或重新下單。若付款未完成或出現錯誤，請聯絡客服查核原交易。','Payment was initiated. Checking the original order. Do not pay or order again. Contact support if interrupted or an error occurred.','warning')}
               <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>void client.refreshOrder()}>{t('重新確認付款狀態','Check payment status')}</button>
-            </> : ['expired','cancelled'].includes(state.orderStatus) ? status('此訂單已逾期或取消。請聯絡客服確認後續處理。','This order has expired or was cancelled. Contact support for next steps.') : state.emailVerified && state.orderStatus === 'pending' ? <>
-              {status('✓ Email 驗證成功，可以繼續付款。','✓ Email verified. Continue to payment.')}
+            </> : ['expired','cancelled'].includes(state.orderStatus) ? status('此訂單已逾期或取消。請聯絡客服確認後續處理。','This order has expired or was cancelled. Contact support for next steps.','warning') : state.emailVerified && state.orderStatus === 'pending' ? <>
+              {status('✓ Email 驗證成功，可以繼續付款。','✓ Email verified. Continue to payment.','success')}
               <button className="buyer-primary buyer-purple" type="button" disabled={!canPay} onClick={async()=>{
                 setLastAction('purchase');setCheckoutError(false);const data=await client.checkout()
                 if(data){try{submitCheckout(data,document,client.paymentMode)}catch{setCheckoutError(true)}}
               }}>{state.busy?t('正在連線綠界…','Connecting to ECPay…'):client.paymentMode==='production'?t('前往綠界付款','Pay with ECPay'):t('前往綠界測試付款','Pay with ECPay Stage')}</button>
               {state.checkoutIssued === null && <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>void client.refreshOrder()}>{t('確認原訂單狀態','Check original order')}</button>}
             </> : <>
-              {status('請查收驗證信並點擊連結。若未收到，請先檢查垃圾郵件。驗證後會自動更新。','Check your inbox and spam folder, then open the verification link. This page updates automatically.')}
+              {status('請查收驗證信並點擊連結。驗證成功後，會在該視窗接續付款。若未收到，請先檢查垃圾郵件。','Check your inbox and spam folder, then open the verification link to continue payment in that tab.')}
               <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>void client.refreshOrder()}>{t('重新確認信箱驗證','Check email verification')}</button>
             </>}
         </>}
       </>}
       {current === 'activate' && <>
         <h3>{t('啟用此瀏覽器','Activate this browser')}</h3>{state.orderStatus === 'paid' && progress}
-        {(lastAction === 'activate' || lastAction === 'recheck') && ['claim_sent','unavailable','device_missing','denied','link_expired','expired','purchase_denied'].includes(state.message) ? status(msg[0],msg[1]) :
-          state.orderStatus === 'paid' ? status('已確認付款，請完成下方啟用步驟。','Payment confirmed. Complete activation below.') :
-          state.message === 'link_expired' ? status('啟用連結已失效，請重新索取啟用信。','The access link has expired. Request a new email.') : null}
+        {state.orderCheck === 'ready' && state.orderStatus === 'paid' && status('付款成功！只差最後一步：啟用此瀏覽器。無需再次付款。','Payment successful! One final step: activate this browser. No need to pay again.','success')}
+        {(lastAction === 'activate' || lastAction === 'recheck') && ['claim_sent','claim_invite_unavailable','claim_denied','claim_rate_limited','claim_unavailable','unavailable','device_missing','denied','link_expired','expired'].includes(state.message) ? status(msg[0],msg[1],messageTone) :
+          state.message === 'link_expired' ? status('啟用連結已失效，請重新索取啟用信。','The access link has expired. Request a new email.','error') : null}
         <ol className="buyer-steps">
           <li>{t('輸入原購買信箱，索取啟用信。','Enter your purchase email and request an access email.')}</li>
           <li>{t('在此瀏覽器的一般模式打開信中連結，15 分鐘內確認啟用。','Open the link in this same regular browser and confirm within 15 minutes.')}</li>
           <li>{t('看到藍色「管理完整版」按鈕，即可開始完整版。','When the blue Full Access button appears, start learning.')}</li>
         </ol>
-        {refund && status(state.orderStatus==='refund_pending'?'此瀏覽器記錄的訂單正在退款，該訂單目前無法啟用。':'此瀏覽器記錄的訂單已退款，該訂單無法啟用。',state.orderStatus==='refund_pending'?'The order saved in this browser is pending refund and cannot be activated.':'The order saved in this browser was refunded and cannot be activated.')}
+        {refund && status(state.orderStatus==='refund_pending'?'此瀏覽器記錄的訂單正在退款，該訂單目前無法啟用。':'此瀏覽器記錄的訂單已退款，該訂單無法啟用。',state.orderStatus==='refund_pending'?'The order saved in this browser is pending refund and cannot be activated.':'The order saved in this browser was refunded and cannot be activated.','warning')}
         {emailField(t('原購買信箱','Purchase email'))}
-        <button className="buyer-primary buyer-blue" type="button" disabled={state.busy || !email.trim()} onClick={claim}>{t('寄送啟用信','Send access email')}</button>
+        <button className="buyer-primary buyer-blue" type="button" disabled={stageBlocked || state.busy || !email.trim()} onClick={claim}>{state.busy && lastAction==='activate' ? t('正在確認並申請啟用信…','Checking and requesting access email…') : t('寄送啟用信','Send access email')}</button>
+        {stageBlocked && <div role="alert" className={state.stageWindow === 'denied' ? 'buyer-status buyer-status-error' : 'buyer-status buyer-status-warning'}><p>{stageHelp[0]}</p>
+          {state.stageWindow !== 'checking' && <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>void client.checkStageWindow().then(ok=>{if(ok)void client.refreshOrder()})}>{t('重新檢查測試資格','Recheck test invitation')}</button>}
+        </div>}
         <p className="buyer-note">{t('已付款不需要再買一次。若沒收到信，先檢查垃圾郵件；重寄至少間隔 10 分鐘。','No need to pay twice. Check spam if the email is missing; wait at least 10 minutes before resending.')}</p>
-        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證此裝置','Recheck this device')}</button>
+        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證完整版授權','Recheck Full Access')}</button>
+        <p className="buyer-recheck-help">{t('此瀏覽器曾啟用完整版，但目前顯示免費版時使用。','Use when this browser was activated but now shows Free.')}</p>
         <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>navigate('devices')}>{t('管理裝置名額','Manage device slots')}</button>
       </>}
       {current === 'devices' && <>
@@ -250,11 +267,11 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
                   <button className="buyer-secondary" type="button" disabled={state.busy} onClick={async()=>{const ok=await client.saveDeviceProfile(nickname);setProfileNotice(ok?t('已儲存裝置資訊。','Device information saved.'):t('暫時無法儲存，請稍後再試。','Could not save. Please try again later.'));if(ok)setEditingName(false)}}>{t('儲存此裝置資訊','Save this device information')}</button>
                   <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>setEditingName(false)}>{t('取消','Cancel')}</button>
                 </>}
-                {profileNotice && <p role="status">{profileNotice}</p>}
+                {profileNotice && <p role="status" className={'buyer-status ' + (profileNotice === t('已儲存裝置資訊。','Device information saved.') ? 'buyer-status-success' : 'buyer-status-warning')}>{profileNotice}</p>}
               </>}
             </> : <p>{typeLabel(detected.device_type)} · {browserLabel(detected.browser_name)}</p>}
             <p>{devices.release_available?t('目前可移除一個舊裝置。','You can remove one unused device.') : t('下次可移除時間：','Next release available: ')+releaseTime}</p>
-          </div> : status('暫時無法取得裝置名額，請重新驗證。','Device information unavailable. Please recheck.')}
+          </div> : status('暫時無法取得裝置名額，請重新驗證。','Device information unavailable. Please recheck.','warning')}
           {onClose && <button className="buyer-primary buyer-blue" type="button" onClick={onClose}>{t('開始完整版練習','Start Full Access practice')}</button>}
         </> : <>
           {!state.deviceLimit && status('尚未在此瀏覽器啟用。可透過原購買信箱管理名額。','This browser is not activated. Manage slots using your purchase email.')}
@@ -269,10 +286,11 @@ export function BuyerPanel({ client, isZh = true, onClose }: { client: BuyerClie
           <button className="buyer-primary buyer-purple" type="button" disabled={state.busy || !email.trim()} onClick={release}>{t('寄送裝置管理信','Send device management email')}</button>
         </div>}
         {state.deviceLimit && <button className="buyer-secondary" type="button" disabled={state.busy} onClick={()=>{client.dismissDeviceLimit();navigate('activate')}}>{t('已移除舊裝置？重新啟用','Removed an unused device? Activate again')}</button>}
-        {lastAction === 'devices' && state.message === 'release_requested' && status('若符合條件，系統會寄出裝置管理信。','If eligible, you will receive a device management email.')}
-        {lastAction === 'devices' && state.message === 'release_unavailable' && status('暫時無法寄送裝置管理信，請稍後再試。','Device management email is temporarily unavailable. Please try again later.')}
-        {lastAction === 'recheck' && state.message === 'unavailable' && status(msg[0],msg[1])}
-        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證此裝置','Recheck this device')}</button>
+        {lastAction === 'devices' && state.message === 'release_requested' && status('若符合條件，系統會寄出裝置管理信。','If eligible, you will receive a device management email.','info')}
+        {lastAction === 'devices' && state.message === 'release_unavailable' && status('暫時無法寄送裝置管理信，請稍後再試。','Device management email is temporarily unavailable. Please try again later.','warning')}
+        {lastAction === 'recheck' && state.message === 'unavailable' && status(msg[0],msg[1],messageTone)}
+        <button className="buyer-secondary" type="button" disabled={state.busy} onClick={recheck}>{t('重新驗證完整版授權','Recheck Full Access')}</button>
+        <p className="buyer-recheck-help">{t('此瀏覽器曾啟用完整版，但目前顯示免費版時使用。','Use when this browser was activated but now shows Free.')}</p>
       </>}
       {rules}
     </>}

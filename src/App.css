@@ -2295,3 +2295,12 @@ footer {
 .buyer-progress li{border-radius:8px;background:#f2f4f9;color:#59647b;padding:8px 4px;text-align:center;overflow-wrap:anywhere}
 .buyer-progress li.current{background:#6252e8;color:white;font-weight:700}
 .buyer-progress li.complete{background:#eaf8ef;color:#286345;font-weight:700}
+
+/* Buyer status meaning is explicit in the text as well as color. */
+.buyer-panel .buyer-status-info { background: #dff2ff; color: #144f78; border: 1px solid #b8e0fa; }
+.buyer-panel .buyer-status-success { background: #dcf4e5; color: #185b37; border: 1px solid #a8dfbc; }
+.buyer-panel .buyer-status-warning { background: #fff0c2; color: #734900; border: 1px solid #f1d487; }
+.buyer-panel .buyer-status-error { background: #ffe1e6; color: #8b2339; border: 1px solid #efb7c2; }
+.buyer-panel[data-buyer-view] .buyer-step-label { font-size: .88rem; font-weight: 600; color: #4f5e78; margin: 12px 0 4px; }
+.buyer-panel .buyer-step-label + .buyer-choice { margin-top: 0; }
+.buyer-panel[data-buyer-view] .buyer-recheck-help { font-size: .82rem; text-align: center; color: #53617a; margin: -4px 0 10px; }

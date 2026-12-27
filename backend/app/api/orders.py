@@ -207,12 +207,13 @@ _VERIFY_PAGE = """<!doctype html><html lang="__LANG__"><head><meta charset="utf-
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>EnSound UP</title>
 <link rel="stylesheet" href="/orders/verify-email.css"></head><body>
 <main><h1>EnSound UP</h1><h2 id="result">__WAIT__</h2>
-<p id="detail" role="status" aria-live="polite"></p>
+<p id="detail" class="verify-status info" role="status" aria-live="polite"></p>
 __RETURN_LINK__</main><script src="/orders/verify-email.js" defer></script></body></html>"""
 
 _VERIFY_STYLE = """body{font:16px/1.6 system-ui,sans-serif;background:#f4f5fb;color:#18284c;margin:0;padding:24px}
 main{max-width:460px;margin:8vh auto;background:white;padding:28px;border-radius:20px;box-shadow:0 12px 32px #15244b15}
-h1{font-size:22px;color:#6252e8}h2{font-size:24px}a{display:block;padding:14px;text-align:center;background:#6252e8;color:white;font-weight:700;border-radius:10px;text-decoration:none}"""
+h1{font-size:22px;color:#6252e8}h2{font-size:24px}a{display:block;padding:14px;text-align:center;background:#6252e8;color:white;font-weight:700;border-radius:10px;text-decoration:none}
+.verify-status{padding:14px;border-radius:12px;background:#e0f1ff;color:#154e78}.verify-status.success{background:#dcf4e5;color:#185b37}.verify-status.warning{background:#fff0c2;color:#734900}.verify-status.error{background:#ffe1e6;color:#8b2339}"""
 
 _VERIFY_SCRIPT = """(async () => {
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
@@ -221,12 +222,13 @@ _VERIFY_SCRIPT = """(async () => {
   const heading = document.getElementById('result');
   const detail = document.getElementById('detail');
   const link = document.getElementById('return');
-  const show = (zh, en, zhDetail, enDetail) => {
+  const show = (zh, en, zhDetail, enDetail, tone) => {
     heading.textContent = isEn ? en : zh;
     detail.textContent = isEn ? enDetail : zhDetail;
+    detail.className = 'verify-status ' + tone;
   };
   const invalid = () => show('驗證連結無效或已過期','Verification link is invalid or expired',
-    '請回原購買頁確認驗證狀態。若尚未驗證，請聯絡客服。','Return to your purchase page to check verification. Contact support if needed.');
+    '請回原購買頁確認驗證狀態。若尚未驗證，請聯絡客服。','Return to EnSound UP to check verification. Contact support if needed.', 'error');
   if (!token) { invalid(); return; }
   try {
     const response = await fetch('/orders/verify-email', {
@@ -234,11 +236,20 @@ _VERIFY_SCRIPT = """(async () => {
       body: JSON.stringify({token}), cache: 'no-store'
     });
     if (response.ok) {
-      show('Email 驗證完成','Email verified','您的 Email 已確認，可以返回 EnSound UP，接續付款。','Your email is verified. Return to EnSound UP to continue payment.');
-      if (link) link.textContent = isEn ? 'Continue to payment' : '返回 EnSound UP 繼續付款';
+      show('Email 驗證完成','Email verified','您的 Email 已確認，正在此視窗接續原訂單。','Your email is verified. Continuing your original order in this tab.', 'success');
+      const data = await response.json();
+      if (link && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.order_id)) {
+        const destination = new URL(link.href);
+        destination.hash = new URLSearchParams({resume_order: data.order_id}).toString();
+        link.href = destination.href;
+        link.textContent = isEn ? 'Continue to payment' : '返回 EnSound UP 繼續付款';
+        location.replace(destination.href);
+      } else if (link) {
+        link.textContent = isEn ? 'Continue to payment' : '返回 EnSound UP 繼續付款';
+      }
     } else { invalid(); }
   } catch (_) {
-    show('目前無法完成驗證','Verification unavailable','請回原購買頁確認狀態。','Return to your purchase page to check status.');
+    show('目前無法完成驗證','Verification unavailable','請回原購買頁確認狀態。','Return to EnSound UP to check status.', 'warning');
   }
 })();"""
 
@@ -281,7 +292,8 @@ def verify_email(request: VerifyEmailRequest) -> dict[str, str]:
     try:
         with get_session_factory()() as session:
             try:
-                if not consume_verification_token(session, request.token, now):
+                order_id = consume_verification_token(session, request.token, now)
+                if order_id is None:
                     raise HTTPException(status_code=400, detail="Invalid or expired verification link")
                 session.commit()
             except SQLAlchemyError:
@@ -289,4 +301,4 @@ def verify_email(request: VerifyEmailRequest) -> dict[str, str]:
                 raise
     except (SQLAlchemyError, RuntimeError, ValueError):
         raise HTTPException(status_code=503, detail="Verification unavailable") from None
-    return {"status": "email_verified"}
+    return {"status": "email_verified", "order_id": str(order_id)}

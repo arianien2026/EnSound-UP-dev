@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BuyerClient, DEVICE_KEY, PRODUCT, STAGE, consumeClaim, consumeStageInvite, detectDevice } from '../../.buyer-test/BuyerClient.js'
+import { BuyerClient, DEVICE_KEY, PRODUCT, STAGE, consumeClaim, consumeStageInvite, consumeResumeOrder, detectDevice } from '../../.buyer-test/BuyerClient.js'
 import { BuyerPanel, submitCheckout } from '../../.buyer-test/BuyerPanel.js'
 let child, base, email
 let clients=[]
@@ -154,8 +154,8 @@ test('checkout uses a POST form only to Stage, escapes values as DOM data, and n
 test('buyer UI separates purchase, activation and management in the selected language without manual FULL control',()=>{
  const c=client();const zh=renderToStaticMarkup(React.createElement(BuyerPanel,{client:c,isZh:true}))
  const en=renderToStaticMarkup(React.createElement(BuyerPanel,{client:c,isZh:false}))
- assert.match(zh,/第一次購買/);assert.match(zh,/我已購買，啟用完整版/);assert.match(zh,/管理我的裝置/);assert.match(zh,/role="status"/)
- assert.match(en,/First-time purchase/);assert.match(en,/Already purchased/);assert.match(en,/Manage my devices/)
+ assert.match(zh,/第一次購買/);assert.match(zh,/我已付費，需啟用完整版/);assert.match(zh,/管理我的裝置/);assert.match(zh,/role="status"/)
+ assert.match(en,/First-time purchase/);assert.match(en,/Already paid\? Activate Full Access/);assert.match(en,/Manage my devices/)
  assert.doesNotMatch(zh,/Confirm email|First-time purchase|setAccessLevel|type="email"/)
  assert.doesNotMatch(en,/第一次購買|setAccessLevel|type="email"/)
 })
@@ -494,4 +494,93 @@ test('saved order denied or temporarily unavailable never shows email-sent or pa
    assert.match(html,/重新確認原訂單/)
    assert.doesNotMatch(html,/請查收驗證信|前往綠界測試付款|建立訂單並寄驗證信/)
  }
+})
+
+test('hosted Stage payment return in a fresh tab recovers the scoped paid order and requests activation once', async()=>{
+ const shared=storage(), original=storage(), fresh=storage(), invitation='b'.repeat(64), id=crypto.randomUUID(), requests=[]
+ const now=Date.now()
+ consumeStageInvite({hash:'#stage_test='+invitation,pathname:'/EnSound-UP-dev/',search:''},{replaceState(){}},original,shared,now)
+ assert.equal(fresh.getItem('ensound-stage-buyer-invite-v1'),null)
+ const previous=globalThis.window;globalThis.window={sessionStorage:fresh,localStorage:shared}
+ try{
+  const c=new BuyerClient('https://ensound-up-dev.onrender.com',shared,async(url,init)=>{
+   const path=new URL(url).pathname;requests.push([path,init.method,init.headers.Authorization])
+   if(path==='/stage-test/status'){assert.equal(init.headers.Authorization,'Bearer '+invitation);return Response.json({status:'ready',order_id:id})}
+   if(path==='/orders/'+id+'/status')return Response.json({status:'paid',email_verified:true,checkout_issued:true,amount:199,currency:'TWD'})
+   if(path==='/access/email-links'){assert.equal(init.headers.Authorization,'Bearer '+invitation);return Response.json({message:'ok'},{status:202})}
+   assert.fail('Unexpected request: '+path)
+  },()=>now+1000);clients.push(c)
+  await c.start();assert.equal(c.state.orderStatus,'paid');assert.equal(c.state.full,false)
+  const html=renderToStaticMarkup(React.createElement(BuyerPanel,{client:c,isZh:true}))
+  assert.match(html,/付款成功！只差最後一步/);assert.doesNotMatch(html,/前往綠界測試付款/)
+  await c.claimEmail(email);assert.equal(c.state.message,'claim_sent')
+  assert.equal(requests.filter(([p,m])=>p==='/access/email-links'&&m==='POST').length,1)
+  assert.equal(requests.filter(([p,m])=>p==='/orders'&&m==='POST').length,0)
+  assert.equal(c.state.full,false)
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
+})
+
+test('expired Stage tab handoff cannot trigger mail, and a denied activation never says purchase denied', async()=>{
+ const shared=storage(), now=Date.now(), invite='c'.repeat(64)
+ consumeStageInvite({hash:'#stage_test='+invite,pathname:'/EnSound-UP-dev/',search:''},{replaceState(){}},storage(),shared,now)
+ const prev=globalThis.window;globalThis.window={sessionStorage:storage(),localStorage:shared}
+ try{
+  const calls=[]
+  const c=new BuyerClient('https://ensound-up-dev.onrender.com',shared,async(url,init)=>{
+   calls.push([new URL(url).pathname,init.method]);assert.equal(init.headers.Authorization,undefined);return new Response('{}',{status:403})
+  },()=>now+3600001);clients.push(c)
+  await c.start();await c.claimEmail(email)
+  assert.equal(c.state.message,'claim_invite_unavailable')
+  assert.ok(calls.every(([p,m])=>p==='/stage-test/status'&&m==='GET'))
+  assert.equal(shared.getItem('ensound-dev-stage-handoff-v1'),null)
+  const prod=new BuyerClient('https://ensound-up-payment-prod.onrender.com',shared,async(url,init)=>{
+    assert.equal(init.headers.Authorization,undefined);return new Response('{}',{status:403})
+  },undefined,undefined,'production');clients.push(prod)
+  await prod.claimEmail(email);assert.equal(prod.state.message,'claim_denied')
+ }finally{if(prev===undefined)delete globalThis.window;else globalThis.window=prev}
+})
+
+test('Production never reads a valid Development handoff or sends its invitation',async()=>{
+ const shared=storage(), invite='d'.repeat(64)
+ consumeStageInvite({hash:'#stage_test='+invite,pathname:'/EnSound-UP-dev/',search:''},{replaceState(){}},storage(),shared)
+ const prev=globalThis.window;globalThis.window={sessionStorage:storage(),localStorage:shared}
+ try{
+  const c=new BuyerClient('https://ensound-up-payment-prod.onrender.com',shared,async(url,init)=>{
+   assert.equal(init.headers.Authorization,undefined);assert.equal(new URL(url).pathname,'/access/email-links');return Response.json({message:'ok'},{status:202})
+  },undefined,undefined,'production');clients.push(c)
+  await c.claimEmail(email);assert.equal(c.state.message,'claim_sent')
+ }finally{if(prev===undefined)delete globalThis.window;else globalThis.window=prev}
+})
+
+test('verification in fresh tab resumes exactly the verified order; no automatic writes or access grant', async()=>{
+ const a=client();await a.createOrder(email,email)
+ const {token}=await fixture('email')
+ const reply=await api('/orders/verify-email',{token});assert.equal(reply.status,200)
+ const {order_id:id}=await reply.json();assert.equal(id,a.state.orderId)
+ let cleaned;assert.equal(consumeResumeOrder({hash:'#resume_order='+id,pathname:'/',search:''},{replaceState(_s,_t,u){cleaned=u}}),id)
+ assert.equal(cleaned,'/')
+ const fresh=storage(), b=client(fresh)
+ await b.start(null,id)
+ assert.equal(b.state.orderId,id);assert.equal(b.state.emailVerified,true);assert.equal(b.state.full,false)
+ assert.equal(fresh.getItem('ensound-dev-pending-order-v1'),id)
+ assert.equal((await fixture('counts')).orders,1)
+ const html=renderToStaticMarkup(React.createElement(BuyerPanel,{client:b,isZh:true}))
+ assert.match(html,/buyer-status-success/);assert.match(html,/前往綠界測試付款/);assert.doesNotMatch(html,/建立訂單並寄驗證信/)
+})
+
+test('mismatched Stage resume cannot read either order or initiate payment',async()=>{
+ const c=new BuyerClient('https://ensound-up-dev.onrender.com',storage(),async(url,init)=>{
+   assert.equal(new URL(url).pathname,'/stage-test/status');assert.equal(init.method,'GET')
+   return Response.json({status:'ready',order_id:crypto.randomUUID()})
+ });clients.push(c)
+ await c.start(null,crypto.randomUUID());assert.equal(c.state.stageWindow,'denied')
+ assert.equal(c.state.orderId,null);assert.equal(await c.checkout(),null);assert.equal(c.state.full,false)
+})
+
+test('buyer home uses independent step labels and explains rechecking without mixing button colors',()=>{
+ const c=client()
+ const html=renderToStaticMarkup(React.createElement(BuyerPanel,{client:c,isZh:true}))
+ assert.match(html,/buyer-step-label">1\. 先購買<\/p><button class="buyer-choice buyer-purple"/)
+ assert.match(html,/buyer-step-label">2\. 再啟用<\/p><button class="buyer-choice buyer-blue"/)
+ assert.match(html,/重新驗證完整版授權/);assert.match(html,/此瀏覽器曾啟用完整版，但目前顯示免費版時使用/)
 })
