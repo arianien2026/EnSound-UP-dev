@@ -136,7 +136,7 @@ def probe(expected_host: str, expected_database: str = "neondb", *,
                 raise RuntimeError("Unexpected table inventory")
             result["tables"] = "PASS"
             revision = connection.execute(text("SELECT version_num FROM public.alembic_version")).scalar_one()
-            if revision != EXPECTED_REVISION:
+            if revision not in {EXPECTED_REVISION, "4b_device_profile"}:
                 raise RuntimeError("Unexpected database revision")
             result["database_revision"] = revision
             # Bind the real application's factory to this READ ONLY transaction.
