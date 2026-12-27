@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import get_session_factory
-from app.dev_e2e import require_scoped_email
+from app.dev_e2e import require_scoped_order
 from app.models import Order
 from app.services.controlled_buyer import authorize_purchase, require_purchase_scope
 from app.services.ecpay_stage import (
@@ -65,7 +65,7 @@ def create_stage_checkout(
                     raise HTTPException(status_code=409, detail="Order is not eligible for checkout")
                 if config.environment == PRODUCTION_ENVIRONMENT:
                     require_purchase_scope(authorized_email, order.entitlement_email, order.purchase_key)
-                require_scoped_email(order.entitlement_email)
+                require_scoped_order(order.entitlement_email, order.purchase_key)
                 trade_no = order.provider_order_id or merchant_trade_no(order)
                 if order.checkout_started_at is None:
                     order.checkout_started_at = now

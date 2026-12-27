@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.services.ecpay_stage import payment_environment
 from app.models import EmailClaimRateLimit, EmailClaimSession, EmailClaimToken, Entitlement, Order
 from app.services.entitlement_grant import IneligibleEntitlementOrder, _eligible_order
-from app.dev_e2e import require_scoped_email
+from app.dev_e2e import configured_scope, require_scoped_order
 
 
 CLAIM_LIFETIME = timedelta(minutes=15)
@@ -81,6 +81,7 @@ def issue_claim_if_eligible(session: Session, email: str, client_ip: str, now: d
     email_allowed = ip_allowed and _count_request(
         session, _rate_key(secret, "email", email), now, 3, EMAIL_MIN_INTERVAL
     )
+    scope = configured_scope()
     entitlement = session.execute(
         select(Entitlement).join(Order, Entitlement.source_order_id == Order.id).where(
             Entitlement.entitlement_email == email,
@@ -88,6 +89,7 @@ def issue_claim_if_eligible(session: Session, email: str, client_ip: str, now: d
             Order.email_verified_at.is_not(None),
             Order.status == "paid",
             Order.payment_environment == payment_environment(),
+            *([Order.purchase_key == scope.purchase_key] if scope and scope.purchase_key else []),
         ).order_by(Entitlement.created_at.desc(), Entitlement.id.desc()).limit(1).with_for_update(of=Order)
     ).scalar_one_or_none()
     if not email_allowed or entitlement is None:
@@ -124,11 +126,11 @@ def redeem_claim(session: Session, token: str, now: datetime) -> str | None:
     ).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
     if entitlement is None or entitlement.status != "active":
         return None
-    require_scoped_email(entitlement.entitlement_email)
     if (order is None or order.status != "paid" or
             order.payment_environment != payment_environment() or
             order.email_verified_at is None):
         return None
+    require_scoped_order(entitlement.entitlement_email, order.purchase_key)
     session_token = secrets.token_urlsafe(32)
     claim.consumed_at = now
     session.add(EmailClaimSession(
@@ -145,8 +147,10 @@ def issue_release_if_eligible(session: Session, email: str, client_ip: str,
     email_allowed = ip_allowed and _count_request(
         session, _rate_key(secret, "email", email), now, 3, EMAIL_MIN_INTERVAL
     )
-    reference = session.execute(select(Entitlement).where(
+    scope = configured_scope()
+    reference = session.execute(select(Entitlement).join(Order, Entitlement.source_order_id == Order.id).where(
         Entitlement.entitlement_email == email, Entitlement.status == "active",
+        *([Order.purchase_key == scope.purchase_key] if scope and scope.purchase_key else []),
     ).order_by(Entitlement.created_at.desc(), Entitlement.id.desc()).limit(1)).scalar_one_or_none()
     if not email_allowed or reference is None:
         return None

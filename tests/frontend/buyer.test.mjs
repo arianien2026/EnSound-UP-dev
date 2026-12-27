@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BuyerClient, DEVICE_KEY, PRODUCT, STAGE, consumeClaim, detectDevice } from '../../.buyer-test/BuyerClient.js'
+import { BuyerClient, DEVICE_KEY, PRODUCT, STAGE, consumeClaim, consumeStageInvite, detectDevice } from '../../.buyer-test/BuyerClient.js'
 import { BuyerPanel, submitCheckout } from '../../.buyer-test/BuyerPanel.js'
 let child, base, email
 let clients=[]
@@ -396,4 +396,26 @@ test('three browser records can be named independently; UI only shows an authori
  assert.match(panel,/Home ASUS/);assert.match(panel,/Registered devices/);assert.match(panel,/This device/)
  one.suspend()
  assert.doesNotMatch(renderToStaticMarkup(React.createElement(BuyerPanel,{client:one,isZh:false})),/Home ASUS/)
+})
+
+test('private Stage invitation removed from address, sent only for Stage mail requests', async () => {
+ const invitation = 'a'.repeat(64), session = storage(), calls = []
+ const fakeLocation = {hash:'#stage_test='+invitation, pathname:'/EnSound-UP-dev/', search:''}
+ consumeStageInvite(fakeLocation, {replaceState:(...args)=>calls.push(args)}, session)
+ assert.ok(!JSON.stringify(calls).includes(invitation))
+ assert.equal(calls[0][2],'/EnSound-UP-dev/')
+ const originalWindow = globalThis.window
+ globalThis.window = {sessionStorage:session}
+ try {
+   const seen = []
+   const stub = async (url, init) => {seen.push({url,headers:init.headers});return new Response(JSON.stringify({message:'ok'}),{status:202})}
+   const stage = new BuyerClient(base,storage(),stub)
+   await stage.claimEmail(email); await stage.requestDeviceReleaseEmail(email); await stage.priceQuote()
+   assert.equal(seen[0].headers.Authorization,'Bearer '+invitation)
+   assert.equal(seen[1].headers.Authorization,'Bearer '+invitation)
+   assert.equal(seen[2].headers.Authorization,undefined)
+   const prod = new BuyerClient('https://ensound-up-payment-prod.onrender.com',storage(),stub,undefined,undefined,'production')
+   await prod.claimEmail(email)
+   assert.equal(seen[3].headers.Authorization,undefined)
+ } finally { if(originalWindow===undefined) delete globalThis.window; else globalThis.window=originalWindow }
 })

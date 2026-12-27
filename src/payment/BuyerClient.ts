@@ -73,10 +73,25 @@ export function consumeClaim(location: Pick<Location, 'hash' | 'pathname' | 'sea
   if (value !== null) history.replaceState(null, '', location.pathname + location.search)
   return value === null ? null : tokenPattern.test(value) ? value : 'invalid'
 }
+const STAGE_INVITE_KEY = 'ensound-stage-buyer-invite-v1'
+export function consumeStageInvite(location: Pick<Location, 'hash' | 'pathname' | 'search'>,
+    history: Pick<History, 'replaceState'>, store: StorageLike): void {
+  const params = new URLSearchParams(location.hash.slice(1))
+  const invite = params.get('stage_test')
+  if (invite === null) return
+  params.delete('stage_test')
+  const hash = params.toString()
+  history.replaceState(null, '', location.pathname + location.search + (hash ? '#' + hash : ''))
+  try {
+    store.removeItem(STAGE_INVITE_KEY)
+    if (/^[a-f0-9]{64}$/.test(invite)) store.setItem(STAGE_INVITE_KEY, invite)
+  } catch { /* Do not enable requests without storage. */ }
+}
 export class BuyerClient {
   private listeners = new Set<() => void>()
   private revision = 0
   private booted = false
+  private stageInvite = ""
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
   state: BuyerState = { full: false, deviceLimit: null, deviceManagement: null, busy: false, message: 'free', orderId: null,
     orderStatus: '', emailVerified: false, amount: null }
@@ -91,6 +106,12 @@ export class BuyerClient {
     if (!(paymentMode === 'stage' ? development : paymentMode === 'production' && production) ||
         u.pathname !== '/' || u.search || u.hash || u.username || u.password) throw new Error('Invalid payment API')
     this.base = u.origin
+    if (paymentMode === 'stage' && typeof window !== 'undefined') {
+      try {
+        const savedInvite = window.sessionStorage.getItem(STAGE_INVITE_KEY) || ''
+        if (/^[a-f0-9]{64}$/.test(savedInvite)) this.stageInvite = savedInvite
+      } catch { /* No invitation, no direct test access. */ }
+    }
     try {
       const saved = JSON.parse(this.read(DEVICE_LIMIT_KEY) || 'null')
       if (saved?.rejected === true) this.state.deviceLimit = {capacity: readCapacity(saved.capacity)}
@@ -135,7 +156,9 @@ export class BuyerClient {
     // Native browser fetch must receive Window, not the BuyerClient instance.
     const response = await this.fetcher.call(globalThis, this.base + path, { method: body === undefined ? 'GET' : 'POST',
       cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
-      headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
+      headers: { ...(this.stageInvite && ['/orders', '/access/email-links', '/access/device-release/email-links'].includes(path) ?
+        { Authorization: 'Bearer ' + this.stageInvite } : {}),
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000) })
     if (!response.ok) {
       let capacity = null

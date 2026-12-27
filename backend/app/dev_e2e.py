@@ -8,6 +8,7 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -30,6 +31,8 @@ class DevE2EScope:
     key: str
     expires_at: datetime
     buyer: bool = False
+    invite: str = ""
+    purchase_key: UUID | None = None
 
 
 def configured_scope() -> DevE2EScope | None:
@@ -69,6 +72,13 @@ def configured_scope() -> DevE2EScope | None:
         buyer_flag = os.environ.get("ENSOUND_DEV_E2E_BUYER_ENABLED", "0")
         if buyer_flag not in {"0", "1"} or (buyer_flag == "1" and not dev_frontend_url()):
             raise ValueError()
+        invite = os.environ.get("ENSOUND_DEV_E2E_BUYER_INVITE", "")
+        purchase_key_raw = os.environ.get("ENSOUND_DEV_E2E_BUYER_PURCHASE_KEY", "")
+        purchase_key = UUID(purchase_key_raw) if purchase_key_raw else None
+        if invite or purchase_key:
+            if (buyer_flag != "1" or not owner_scope or not re.fullmatch(r"[0-9a-f]{64}", invite)
+                    or invite == key or purchase_key is None or purchase_key.version != 4):
+                raise ValueError()
         if (not re.fullmatch(r"E2E-[a-zA-Z0-9]{12,32}", run_id)
                 or email != email.strip() or email.count("@") != 1 or len(email) > 254
                 or not (run_id.lower() in email.split("@")[0].lower() or owner_scope)
@@ -84,13 +94,20 @@ def configured_scope() -> DevE2EScope | None:
             raise ValueError()
     except Exception:
         raise ValueError("Development E2E scope unavailable") from None
-    return DevE2EScope(email, run_id, key, expiry, buyer_flag == "1")
+    return DevE2EScope(email, run_id, key, expiry, buyer_flag == "1", invite, purchase_key)
 
 
 def require_scoped_email(email: str) -> None:
     scope = configured_scope()
     if scope and email != scope.email:
         raise HTTPException(status_code=403, detail="Outside Development E2E scope")
+
+
+def require_scoped_order(email: str, purchase_key: UUID | None) -> None:
+    require_scoped_email(email)
+    scope = configured_scope()
+    if scope and scope.purchase_key is not None and scope.purchase_key != purchase_key:
+        raise HTTPException(status_code=403, detail="Outside Development E2E order scope")
 
 
 async def development_e2e_gate(request: Request, call_next):
@@ -110,21 +127,27 @@ async def development_e2e_gate(request: Request, call_next):
         operator = hmac.compare_digest(supplied.encode(), scope.key.encode())
         buyer_paths = {"/orders", "/orders/verify-email", "/access/email-links",
                        "/access/email-links/redeem", "/access/devices"}
+        release_proof = bool(scope.invite) and (request.url.path == "/access/device-release/email-links/redeem"
+            or bool(re.fullmatch(r"/access/device-release/devices/[0-9a-fA-F-]{36}", request.url.path)))
+        if scope.invite:
+            buyer_paths.update({"/access/device-release/email-links", "/access/device-profile", "/access/renew"})
         checkout = bool(re.fullmatch(r"/orders/[0-9a-fA-F-]{36}/checkout", request.url.path))
         frontend = dev_frontend_url()
         from urllib.parse import urlsplit
         front_origin = (f"{urlsplit(frontend).scheme}://{urlsplit(frontend).netloc}" if frontend else "")
-        proof_path = request.url.path in {"/orders/verify-email", "/access/email-links/redeem"}
+        proof_path = release_proof or request.url.path in {"/orders/verify-email", "/access/email-links/redeem"}
         allowed_origins = {front_origin} | ({"https://ensound-up-dev.onrender.com"} if proof_path else set())
         buyer = (scope.buyer and request.method == "POST" and
-                 (request.url.path in buyer_paths or checkout) and
+                 (request.url.path in buyer_paths or checkout or release_proof) and
                  request.headers.get("Origin", "") in allowed_origins)
         # The account-owner exception must not become a public mail trigger.
-        # Only the server-side operator can initiate this run's two emails;
-        # their one-use proofs still allow the real browser claim/device flow.
+        # Allow an independent, short-lived buyer invitation only on mail initiation.
+        # All email proofs retain their original validations.
         owner_mail_request = (bool(os.environ.get("ENSOUND_DEV_E2E_RESEND_OWNER_EMAIL"))
-                              and request.url.path in {"/orders", "/access/email-links"})
-        if owner_mail_request and not operator:
+                              and request.url.path in {"/orders", "/access/email-links", "/access/device-release/email-links"})
+        direct_invite = (buyer and bool(scope.invite) and hmac.compare_digest(
+            request.headers.get("Authorization", "").encode(), ("Bearer " + scope.invite).encode()))
+        if owner_mail_request and not (operator or direct_invite):
             return JSONResponse({"detail": "Development E2E operator required"}, status_code=403)
         if not operator and not buyer:
             return JSONResponse({"detail": "Development E2E operator required"}, status_code=403)

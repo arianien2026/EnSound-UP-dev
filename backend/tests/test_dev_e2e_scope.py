@@ -50,6 +50,75 @@ class ControlledE2EHttpTests(existing.ECPayHttpChainTests):
                 with self.assertRaises(ValueError): configured_scope()
         self.delivery.assert_not_called()
 
+    def test_direct_buyer_invite_fixed_order_and_no_operator_secret(self):
+        email = "buyer@example.com"
+        invite = secrets.token_hex(32)
+        origin = "https://arianien2026.github.io"
+        purchase = uuid4()
+        env = {"ENSOUND_DEV_E2E_EMAIL": email, "ENSOUND_DEV_E2E_RESEND_OWNER_EMAIL": email,
+               "RESEND_FROM_EMAIL": "support@example.com",
+               "ENSOUND_DEV_E2E_APPROVED_FROM_EMAIL": "support@example.com",
+               "ENSOUND_DEV_E2E_BUYER_ENABLED": "1",
+               "ENSOUND_DEV_FRONTEND_URL": origin + "/EnSound-UP-dev/",
+               "ENSOUND_DEV_E2E_BUYER_INVITE": invite,
+               "ENSOUND_DEV_E2E_BUYER_PURCHASE_KEY": str(purchase)}
+        # A previous failed purchase for the same address must not be replayed or changed.
+        prior_env = {k:v for k,v in env.items() if k not in {"ENSOUND_DEV_E2E_BUYER_INVITE","ENSOUND_DEV_E2E_BUYER_PURCHASE_KEY"}}
+        with patch.dict(os.environ, prior_env):
+            previous = self.client.post("/orders",json={"email":email,"idempotency_key":str(uuid4())})
+            self.assertEqual(previous.status_code,201,previous.text)
+            old_token = self.delivered_token()
+        self.delivery.reset_mock()
+        with patch.dict(os.environ, env):
+            headers = {"X-EnSound-E2E-Key": "", "Origin": origin, "Authorization": "Bearer " + invite}
+            self.assertEqual(self.client.get("/orders/" + previous.json()["order_id"] + "/status").status_code,403)
+            self.assertEqual(self.client.post("/orders/verify-email",json={"token":old_token},headers=headers).status_code,403)
+            body = {"email": email, "idempotency_key": str(uuid4())}
+            for changes in ({"Authorization": ""}, {"Origin": "https://other.invalid"}, {"Authorization":"Bearer bad"}):
+                self.assertEqual(self.client.post("/orders", json=body, headers={**headers, **changes}).status_code, 403)
+            self.assertEqual(self.client.post("/orders", json={**body, "email":"other@example.com"}, headers=headers).status_code,403)
+            self.delivery.assert_not_called()
+            first = self.client.post("/orders",json=body,headers=headers)
+            self.assertEqual(first.status_code,201,first.text)
+            token = self.delivered_token()
+            replay = self.client.post("/orders",json={**body,"idempotency_key":str(uuid4())},headers=headers)
+            self.assertEqual(replay.json()["order_id"], first.json()["order_id"])
+            self.delivery.assert_called_once()
+            with self.factory() as session:
+                self.assertEqual(session.scalar(select(Order).where(Order.purchase_key==purchase)).purchase_key,purchase)
+                self.assertEqual(session.scalar(select(func.count()).select_from(Order)),2)
+            self.assertEqual(self.client.post("/orders/verify-email",json={"token":token},headers={"X-EnSound-E2E-Key":"","Origin":origin}).status_code,200)
+            result = self.client.post("/orders/" + first.json()["order_id"] + "/checkout",json={},headers={"X-EnSound-E2E-Key":"","Origin":origin})
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(self.callback(result.json()["fields"]).text,"1|OK")
+            self.assertEqual(self.client.post("/access/email-links",json={"email":email},headers=headers).status_code,202)
+            self.assertEqual(self.delivery.call_count,2)
+            claim = self.client.post("/access/email-links/redeem",json={"token":self.delivered_token()},
+                headers={"X-EnSound-E2E-Key":"","Origin":"https://ensound-up-dev.onrender.com"})
+            self.assertEqual(claim.status_code,200,claim.text)
+            device_id = str(uuid4())
+            device = self.client.post("/access/devices",json={"claim_session":claim.json()["claim_session"],"device_id":device_id},
+                                      headers={"X-EnSound-E2E-Key":"","Origin":origin})
+            self.assertEqual(device.status_code,201,device.text)
+            device_headers={"X-EnSound-E2E-Key":"","Origin":origin,"Authorization":"Bearer "+device.json()["device_credential"],"X-Device-Id":device_id}
+            updated = self.client.post("/access/device-profile",json={"device_type":"windows","browser_name":"chrome","nickname":"Test computer"},headers=device_headers)
+            self.assertEqual(updated.status_code,200,updated.text)
+            self.assertEqual(updated.json()["device_management"]["devices"][0]["nickname"],"Test computer")
+            self.assertEqual(self.client.post("/access/renew",json={},headers=device_headers).status_code,200)
+            with patch("app.api.access.datetime") as clock:
+                clock.now.return_value = datetime.now(timezone.utc) + timedelta(minutes=11)
+                self.assertEqual(self.client.post("/access/device-release/email-links",json={"email":email},headers=headers).status_code,202)
+                self.assertEqual(self.delivery.call_count,3)
+                rel = self.client.post("/access/device-release/email-links/redeem",json={"token":self.delivered_token()},
+                   headers={"X-EnSound-E2E-Key":"","Origin":"https://ensound-up-dev.onrender.com"})
+                self.assertEqual(rel.status_code,200,rel.text)
+                rel_headers={"X-EnSound-E2E-Key":"","Origin":"https://ensound-up-dev.onrender.com","Authorization":"Bearer "+rel.json()["release_session"]}
+                self.assertEqual(self.client.get("/access/device-release/devices",headers=rel_headers).json()["devices"][0]["device_id"],device_id)
+                self.assertEqual(self.client.post("/access/device-release/devices/"+device_id,json={},headers=rel_headers).status_code,200)
+            self.assertEqual(self.client.post("/access/device-release/email-links",json={"email":email},headers={**headers,"Authorization":""}).status_code,403)
+            with patch.dict(os.environ, {"ENSOUND_DEV_E2E_EXPIRES_AT":"2000-01-01T00:00:00+00:00"}):
+                self.assertEqual(self.client.post("/orders",json=body,headers=headers).status_code,503)
+
     def test_unkeyed_or_wrong_mailbox_requests_write_nothing(self):
         self.assertEqual(self.client.post("/orders", json={"email": self.email},
                          headers={"X-EnSound-E2E-Key": ""}).status_code, 403)

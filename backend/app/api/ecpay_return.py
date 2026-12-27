@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import get_session_factory
-from app.dev_e2e import require_scoped_email
+from app.dev_e2e import require_scoped_order
 from app.models import Order
 from app.services.ecpay_stage import (
     PRODUCTION_CALLBACK, PRODUCTION_ENVIRONMENT, STAGE_CALLBACK, STAGE_ENVIRONMENT,
@@ -115,7 +115,7 @@ async def _receive_result(request: Request, environment: str) -> Response:
                     raise HTTPException(status_code=409, detail="Payment notification does not match order")
 
                 if success:
-                    require_scoped_email(order.entitlement_email)
+                    require_scoped_order(order.entitlement_email, order.purchase_key)
                     # Keep a plain UUID: the ORM row expires when its session closes.
                     order_id = order.id
                     trade_no, payment_type, provider_paid_at = paid_details

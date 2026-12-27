@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.database import get_session_factory
 from app.dev_e2e import require_scoped_email
-from app.dev_e2e import configured_scope
+from app.dev_e2e import configured_scope, require_scoped_order
 from app.services.email_claim import _count_request, _rate_key, get_rate_limit_key
 from app.dev_frontend import payment_frontend_url
 from html import escape
@@ -80,6 +80,9 @@ def create_order(
     request: CreateOrderRequest, authorization: Annotated[str | None, Header()] = None
 ) -> CreateOrderResponse:
     require_scoped_email(str(request.email))
+    scope = configured_scope()
+    if scope and scope.purchase_key is not None:
+        request = request.model_copy(update={"idempotency_key": scope.purchase_key})
     try:
         environment = payment_environment()
         if not checkout_enabled(environment):
@@ -156,7 +159,7 @@ def order_status(order_id: UUID) -> Response:
             order = session.get(Order, order_id)
             if order is None:
                 raise HTTPException(status_code=404, detail="Order unavailable")
-            require_scoped_email(order.entitlement_email)
+            require_scoped_order(order.entitlement_email, order.purchase_key)
             now = datetime.now(timezone.utc)
             expiry = order.expires_at if order.expires_at.tzinfo else order.expires_at.replace(tzinfo=timezone.utc)
             status = "expired" if order.status == "pending" and expiry <= now else order.status
