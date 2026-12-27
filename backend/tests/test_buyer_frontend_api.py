@@ -86,7 +86,7 @@ class BuyerHttpTests(controlled.existing.ECPayHttpChainTests):
     def test_buyer_order_status_is_minimal_and_never_proof_of_full_access(self):
         order_id, token = self.new_order()
         status = self.client.get(f'/orders/{order_id}/status')
-        self.assertEqual(status.json(), {'status': 'pending', 'email_verified': False, 'amount': 199, 'currency': 'TWD'})
+        self.assertEqual(status.json(), {'status': 'pending', 'email_verified': False, 'amount': 199, 'currency': 'TWD', 'checkout_issued': False})
         self.assertEqual(status.headers['cache-control'], 'no-store')
         self.assertEqual(self.client.get('/access/status').status_code, 401)
         self.assertEqual(self.client.post('/orders/verify-email', json={'token': token},
@@ -95,7 +95,7 @@ class BuyerHttpTests(controlled.existing.ECPayHttpChainTests):
         fields = self.client.post(f'/orders/{order_id}/checkout', json={}).json()['fields']
         self.assertEqual(fields['ClientBackURL'], 'http://localhost:5173/EnSound-UP-dev/')
         page = self.client.get('/orders/verify-email')
-        self.assertIn('Return to EnSound UP', page.text)
+        self.assertIn('返回 EnSound UP', page.text)
         self.assertNotIn(token, page.text)
         self.assertEqual(self.client.get(f'/orders/{uuid4()}/status').status_code, 404)
 

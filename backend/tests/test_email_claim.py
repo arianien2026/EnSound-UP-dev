@@ -1,3 +1,4 @@
+from app.services.email_delivery import EmailConfig as FixtureEmailConfig
 import asyncio
 import hashlib
 import json
@@ -42,7 +43,7 @@ class EmailClaimTests(unittest.TestCase):
         self.patches = [
             patch("app.api.access.get_session_factory", return_value=self.factory),
             patch("app.api.access.get_rate_limit_key", return_value=KEY),
-            patch("app.api.access.get_email_config"),
+            patch("app.api.access.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")),
         ]
         for item in self.patches:
             item.start()

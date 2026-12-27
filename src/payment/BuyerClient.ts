@@ -63,7 +63,7 @@ function readCapacity(value: unknown): DeviceCapacity | null {
   return {occupied, limit, entitlement_active}
 }
 export type BuyerState = { full: boolean; deviceLimit: DeviceLimitNotice | null; deviceManagement: DeviceManagement | null; busy: boolean; message: string; orderId: string | null;
-  orderStatus: string; emailVerified: boolean; amount: number | null }
+  orderStatus: string; emailVerified: boolean; checkoutIssued: boolean | null; amount: number | null }
 type Device = { deviceId: string; credential: string; expiresAt: string }
 export class BuyerError extends Error { constructor(public status: number, public capacity: DeviceCapacity | null = null) { super('Buyer request unavailable') } }
 export function consumeClaim(location: Pick<Location, 'hash' | 'pathname' | 'search'>,
@@ -92,9 +92,12 @@ export class BuyerClient {
   private revision = 0
   private booted = false
   private stageInvite = ""
+  private language = "zh-Hant"
+  private orderRefresh = 0
+  setLanguage(isZh: boolean) { this.language = isZh ? "zh-Hant" : "en" }
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
   state: BuyerState = { full: false, deviceLimit: null, deviceManagement: null, busy: false, message: 'free', orderId: null,
-    orderStatus: '', emailVerified: false, amount: null }
+    orderStatus: '', emailVerified: false, checkoutIssued: null, amount: null }
   constructor(private base: string, private store: StorageLike,
     private fetcher: typeof fetch = fetch, private now = () => Date.now(),
     private newId = () => crypto.randomUUID(), readonly paymentMode: PaymentMode = 'stage') {
@@ -156,7 +159,7 @@ export class BuyerClient {
     // Native browser fetch must receive Window, not the BuyerClient instance.
     const response = await this.fetcher.call(globalThis, this.base + path, { method: body === undefined ? 'GET' : 'POST',
       cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
-      headers: { ...(this.stageInvite && ['/orders', '/access/email-links', '/access/device-release/email-links'].includes(path) ?
+      headers: { 'Accept-Language': this.language, ...(this.stageInvite && ['/orders', '/access/email-links', '/access/device-release/email-links'].includes(path) ?
         { Authorization: 'Bearer ' + this.stageInvite } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000) })
@@ -269,32 +272,37 @@ export class BuyerClient {
       const data = await this.request('/orders', { email: email.trim(), idempotency_key })
       if (!uuidPattern.test(data.order_id) || !Number.isInteger(data.amount) || data.amount <= 0 || data.currency !== 'TWD' || !['pending', 'paid', 'expired', 'cancelled', 'refund_pending', 'refunded'].includes(data.status)) throw new Error()
       this.write(ORDER_KEY, data.order_id)
-      this.update({ orderId: data.order_id, orderStatus: data.status, emailVerified: false, amount: data.amount, message: 'verify_email' })
-      if (data.status !== 'pending') await this.refreshOrder()
+      this.update({ orderId: data.order_id, orderStatus: data.status, emailVerified: false, checkoutIssued: null, amount: data.amount, message: 'verify_email' })
+      await this.refreshOrder()
     } catch { this.update({ message: 'unavailable' }) }
     finally { this.update({ busy: false }) }
   }
   async refreshOrder() {
-    if (!this.state.orderId) return
+    const orderId = this.state.orderId
+    if (!orderId) return
+    const refresh = ++this.orderRefresh
     try {
-      const data = await this.request('/orders/' + this.state.orderId + '/status')
+      const data = await this.request('/orders/' + orderId + '/status')
+      if (refresh !== this.orderRefresh || this.state.orderId !== orderId) return
       if (typeof data.email_verified !== 'boolean' || !['pending', 'expired', 'paid', 'refund_pending', 'refunded', 'cancelled'].includes(data.status)) throw new Error()
       this.update({ emailVerified: data.email_verified, orderStatus: data.status,
+        checkoutIssued: this.state.checkoutIssued === true || data.checkout_issued === true ? true : data.checkout_issued === false ? false : null,
         amount: [88, 99, 199].includes(data.amount) && data.currency === 'TWD' ? data.amount : null,
-        ...(this.state.full || !['free', 'verify_email', 'ready_checkout', 'pending', 'paid_claim', 'order_closed'].includes(this.state.message) ? {} : { message: data.status === 'paid' ? 'paid_claim' : data.email_verified && data.status === 'pending' ? 'ready_checkout' : data.status === 'pending' ? 'verify_email' : 'order_closed' }) })
-    } catch { if (!this.state.full && ['free', 'verify_email', 'ready_checkout', 'pending', 'paid_claim', 'order_closed'].includes(this.state.message)) this.update({ message: 'unavailable' }) }
+        ...(this.state.full || !['free', 'verify_email', 'ready_checkout', 'pending', 'paid_claim', 'order_closed'].includes(this.state.message) ? {} : { message: data.status === 'paid' ? 'paid_claim' : data.email_verified && data.status === 'pending' ? (data.checkout_issued === true || this.state.checkoutIssued === true ? 'pending' : 'ready_checkout') : data.status === 'pending' ? 'verify_email' : 'order_closed' }) })
+    } catch { if (refresh === this.orderRefresh && this.state.orderId === orderId && !this.state.full) this.update({ checkoutIssued: this.state.checkoutIssued === true ? true : null, message: 'unavailable' }) }
   }
   async checkout(): Promise<{ checkout_url: string; fields: Record<string, string> } | null> {
-    if (this.state.busy || !this.state.orderId || this.state.amount === null) return null
-    this.update({ busy: true })
+    if (this.state.busy || !this.state.orderId || this.state.amount === null || !this.state.emailVerified || this.state.checkoutIssued !== false || this.state.orderStatus !== 'pending') return null
+    ++this.orderRefresh
+    this.update({ busy: true, checkoutIssued: null })
     try {
       const data = await this.request('/orders/' + this.state.orderId + '/checkout', {})
       if (data.checkout_url !== (this.paymentMode === 'production' ? PRODUCTION : STAGE) || !data.fields || Object.values(data.fields).some(v => typeof v !== 'string') ||
           data.fields.TotalAmount !== String(this.state.amount) || data.fields.MerchantTradeNo === undefined || data.fields.CheckMacValue === undefined || 'HashKey' in data.fields || 'HashIV' in data.fields) throw new Error()
       // Checkout is only navigation; it never changes verified access.
-      this.update({ message: 'pending' })
+      this.update({ message: 'pending', checkoutIssued: true })
       return data
-    } catch (error) { this.update({ message: error instanceof BuyerError && error.status === 409 ? 'verify_email' : 'unavailable' }); return null }
+    } catch { this.update({ message: 'unavailable' }); await this.refreshOrder(); return null }
     finally { this.update({ busy: false }) }
   }
   async requestDeviceReleaseEmail(email: string) {
@@ -310,6 +318,7 @@ export class BuyerClient {
     }
   }
   async claimEmail(email: string) {
+    if (this.state.busy || !email.trim()) return
     this.update({ busy: true })
     try { await this.request('/access/email-links', { email: email.trim() }); this.update({ message: 'claim_sent' }) }
     catch { this.update({ message: 'unavailable' }) }
@@ -327,7 +336,7 @@ export class BuyerClient {
       if (!tokenPattern.test(data.device_credential) || Date.parse(data.credential_expires_at) <= this.now() || !Number.isFinite(Date.parse(data.credential_expires_at))) throw new Error()
       this.write(DEVICE_KEY, JSON.stringify({ deviceId, credential: data.device_credential, expiresAt: data.credential_expires_at }))
       await this.revalidate()
-      if (this.state.full) { this.remove(ORDER_KEY); this.update({ orderId: null, orderStatus: '', amount: null }) }
+      if (this.state.full) { this.remove(ORDER_KEY); this.update({ orderId: null, orderStatus: '', emailVerified: false, checkoutIssued: null, amount: null }) }
     } catch (error) {
       if (error instanceof BuyerError && error.status === 409) {
         const deviceLimit = {capacity: error.capacity}

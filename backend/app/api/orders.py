@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from app.services.controlled_buyer import authorize_purchase, require_purchase_s
 from app.services.email_delivery import (
     EmailDeliveryError,
     get_email_config,
+    email_language,
     send_verification_email,
 )
 from app.services.email_verification import consume_verification_token, issue_verification_token
@@ -77,7 +79,8 @@ def _order_replay(session, request: CreateOrderRequest, environment: str) -> Cre
 
 @router.post("/orders", response_model=CreateOrderResponse, status_code=201)
 def create_order(
-    request: CreateOrderRequest, authorization: Annotated[str | None, Header()] = None
+    request: CreateOrderRequest, authorization: Annotated[str | None, Header()] = None,
+    accept_language: Annotated[str | None, Header()] = None
 ) -> CreateOrderResponse:
     require_scoped_email(str(request.email))
     scope = configured_scope()
@@ -93,7 +96,7 @@ def create_order(
             if request.idempotency_key is None:
                 raise HTTPException(status_code=422, detail="Purchase attempt key required")
             get_payment_config()
-        email_config = get_email_config()
+        email_config = replace(get_email_config(), language=email_language(accept_language))
         with get_session_factory()() as session:
             replay = _order_replay(session, request, environment)
             if replay is not None:
@@ -164,45 +167,49 @@ def order_status(order_id: UUID) -> Response:
             expiry = order.expires_at if order.expires_at.tzinfo else order.expires_at.replace(tzinfo=timezone.utc)
             status = "expired" if order.status == "pending" and expiry <= now else order.status
             return JSONResponse({"status": status, "email_verified": order.email_verified_at is not None,
-                                 "amount": order.amount, "currency": order.currency},
+                                 "amount": order.amount, "currency": order.currency,
+                                 "checkout_issued": order.checkout_started_at is not None or order.provider_order_id is not None},
                                 headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     except (SQLAlchemyError, RuntimeError, ValueError):
         raise HTTPException(status_code=503, detail="Order status unavailable") from None
 
 
-_VERIFY_PAGE = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
-<title>EnSound UP email verification</title></head><body>
-<main><h1>EnSound UP</h1><p id="result-zh">正在驗證 Email...</p>
-<p id="result-zh-detail" hidden></p><p id="result-en" lang="en">Verifying your email...</p></main>
-__RETURN_LINK__<script src="/orders/verify-email.js" defer></script></body></html>"""
+_VERIFY_PAGE = """<!doctype html><html lang="__LANG__"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>EnSound UP</title>
+<link rel="stylesheet" href="/orders/verify-email.css"></head><body>
+<main><h1>EnSound UP</h1><h2 id="result">__WAIT__</h2>
+<p id="detail" role="status" aria-live="polite"></p>
+__RETURN_LINK__</main><script src="/orders/verify-email.js" defer></script></body></html>"""
+
+_VERIFY_STYLE = """body{font:16px/1.6 system-ui,sans-serif;background:#f4f5fb;color:#18284c;margin:0;padding:24px}
+main{max-width:460px;margin:8vh auto;background:white;padding:28px;border-radius:20px;box-shadow:0 12px 32px #15244b15}
+h1{font-size:22px;color:#6252e8}h2{font-size:24px}a{display:block;padding:14px;text-align:center;background:#6252e8;color:white;font-weight:700;border-radius:10px;text-decoration:none}"""
 
 _VERIFY_SCRIPT = """(async () => {
   const token = new URLSearchParams(location.hash.slice(1)).get('token');
-  history.replaceState(null, '', location.pathname);
-  const zh = document.getElementById('result-zh');
-  const detail = document.getElementById('result-zh-detail');
-  const en = document.getElementById('result-en');
-  const showMessage = (heading, description, english) => {
-    zh.textContent = heading;
-    detail.textContent = description;
-    detail.hidden = !description;
-    en.textContent = english;
+  history.replaceState(null, '', location.pathname + location.search);
+  const isEn = document.documentElement.lang === 'en';
+  const heading = document.getElementById('result');
+  const detail = document.getElementById('detail');
+  const link = document.getElementById('return');
+  const show = (zh, en, zhDetail, enDetail) => {
+    heading.textContent = isEn ? en : zh;
+    detail.textContent = isEn ? enDetail : zhDetail;
   };
-  const showInvalid = () => showMessage('驗證連結無效或已過期', '請重新取得 Email 驗證連結。',
-    'This verification link is invalid or has expired.');
-  if (!token) { showInvalid(); return; }
+  const invalid = () => show('驗證連結無效或已過期','Verification link is invalid or expired',
+    '請回原購買頁確認驗證狀態。若尚未驗證，請聯絡客服。','Return to your purchase page to check verification. Contact support if needed.');
+  if (!token) { invalid(); return; }
   try {
     const response = await fetch('/orders/verify-email', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({token}), cache: 'no-store'
     });
     if (response.ok) {
-      showMessage('Email 驗證完成', '您的 Email 已確認，可以返回 EnSound UP。',
-        'Email confirmed. You may return to EnSound UP.');
-    } else { showInvalid(); }
+      show('Email 驗證完成','Email verified','您的 Email 已確認，可以返回 EnSound UP，接續付款。','Your email is verified. Return to EnSound UP to continue payment.');
+      if (link) link.textContent = isEn ? 'Continue to payment' : '返回 EnSound UP 繼續付款';
+    } else { invalid(); }
   } catch (_) {
-    showMessage('目前無法完成驗證', '請稍後再試。',
-      'Verification is unavailable. Please try again later.');
+    show('目前無法完成驗證','Verification unavailable','請回原購買頁確認狀態。','Return to your purchase page to check status.');
   }
 })();"""
 
@@ -210,19 +217,28 @@ _PAGE_HEADERS = {
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
 }
 
 
 @router.get("/orders/verify-email", response_class=HTMLResponse)
-def verification_page() -> HTMLResponse:
+def verification_page(lang: str = "zh-Hant") -> HTMLResponse:
     try:
         destination = payment_frontend_url()
     except ValueError:
         destination = None
-    link = (f'<p><a href="{escape(destination, quote=True)}">返回 EnSound UP / Return to EnSound UP</a></p>'
+    english = lang == "en"
+    label = "Return to EnSound UP" if english else "返回 EnSound UP"
+    link = (f'<p><a id="return" href="{escape(destination, quote=True)}">{label}</a></p>'
             if destination else "")
-    return HTMLResponse(_VERIFY_PAGE.replace("__RETURN_LINK__", link), headers=_PAGE_HEADERS)
+    page = _VERIFY_PAGE.replace("__LANG__", "en" if english else "zh-Hant").replace(
+        "__WAIT__", "Verifying your email…" if english else "正在驗證 Email…").replace("__RETURN_LINK__", link)
+    return HTMLResponse(page, headers=_PAGE_HEADERS)
+
+
+@router.get("/orders/verify-email.css")
+def verification_style() -> Response:
+    return Response(_VERIFY_STYLE, media_type="text/css", headers=_PAGE_HEADERS)
 
 
 @router.get("/orders/verify-email.js")

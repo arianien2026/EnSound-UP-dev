@@ -2,6 +2,7 @@
 
 import logging
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from uuid import UUID
 from typing import Literal
@@ -22,7 +23,7 @@ from app.services.email_claim import (
     issue_release_if_eligible, redeem_claim, redeem_release_claim,
 )
 from app.services.email_delivery import (
-    EmailConfig, EmailDeliveryError, get_email_config, send_claim_email, send_release_email,
+    EmailConfig, EmailDeliveryError, get_email_config, send_claim_email, send_release_email, email_language,
 )
 from app.services.device_access import (
     MAX_DEVICES, DeviceLimitReached, IneligibleAccess, InvalidClaimSession, register_device,
@@ -111,7 +112,7 @@ def request_release_link(body: ClaimLinkRequest, request: Request,
                          background_tasks: BackgroundTasks) -> dict[str, str]:
     stage = "email_config"
     try:
-        config = get_email_config()
+        config = replace(get_email_config(), language=email_language(request.headers.get("accept-language")))
         stage = "rate_limit_key"
         secret = get_rate_limit_key()
         stage = "database_transaction"
@@ -190,7 +191,7 @@ def request_claim_link(body: ClaimLinkRequest, request: Request,
                        background_tasks: BackgroundTasks) -> dict[str, str]:
     now = datetime.now(timezone.utc)
     try:
-        config = get_email_config()
+        config = replace(get_email_config(), language=email_language(request.headers.get("accept-language")))
         secret = get_rate_limit_key()
         with device_transaction(get_session_factory(), "claim_request", email=str(body.email)) as session:
             token = issue_claim_if_eligible(

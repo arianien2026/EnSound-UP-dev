@@ -62,7 +62,7 @@ class ProductionPaymentTests(unittest.TestCase):
         self.assertEqual(self.client.post(endpoint, json={}).status_code, 409)
         self.assertEqual(self.client.post("/orders/verify-email", json={"token": self.fixture.delivered_token()}).status_code, 200)
         result = self.client.post(endpoint, json={}).json()
-        self.assertEqual(self.client.post(endpoint, json={}).json(), result)
+        self.assertEqual(self.client.post(endpoint, json={}).status_code, 409)
         self.assertEqual(result["checkout_url"], PRODUCTION_CHECKOUT_URL)
         self.assertEqual(result["fields"]["ReturnURL"], PROD_ENV["ECPAY_PRODUCTION_RETURN_URL"])
         self.assertEqual(result["fields"]["ClientBackURL"], PROD_ENV["ENSOUND_PRODUCTION_FRONTEND_URL"])
@@ -194,7 +194,7 @@ class ProductionPaymentTests(unittest.TestCase):
                 form = second_browser.post(endpoint, json={}, headers=headers)
             self.assertEqual(form.status_code, 200)
             self.assertNotIn(CONTROLLED_KEY, form.text)
-            self.assertEqual(self.client.post(endpoint, json={}, headers=headers).json(), form.json())
+            self.assertEqual(self.client.post(endpoint, json={}, headers=headers).status_code, 409)
             with patch.dict(os.environ, {prefix + "EXPIRES_AT": "2000-01-01T00:00:00+00:00"}):
                 self.assertEqual(self.client.post(endpoint, json={}, headers=headers).status_code, 503)
                 with patch.dict(os.environ, {"ECPAY_PRODUCTION_CHECKOUT_ENABLED": "0"}):

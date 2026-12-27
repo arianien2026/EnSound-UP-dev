@@ -419,3 +419,17 @@ test('private Stage invitation removed from address, sent only for Stage mail re
    assert.equal(seen[3].headers.Authorization,undefined)
  } finally { if(originalWindow===undefined) delete globalThis.window; else globalThis.window=originalWindow }
 })
+
+test('issued checkout cannot be resubmitted after reload or repeated click',async()=>{
+ const store=storage(), first=client(store)
+ const form=await checkout(first)
+ assert.ok(form); assert.equal(first.state.checkoutIssued,true)
+ assert.equal(await first.checkout(),null)
+ const reopened=client(store);await reopened.start()
+ assert.equal(reopened.state.checkoutIssued,true)
+ assert.equal(await reopened.checkout(),null)
+ assert.equal(reopened.state.full,false)
+ const html=renderToStaticMarkup(React.createElement(BuyerPanel,{client:reopened,isZh:true}))
+ assert.match(html,/請勿再次付款/)
+ assert.doesNotMatch(html,/前往綠界測試付款/)
+})

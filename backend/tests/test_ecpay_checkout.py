@@ -83,7 +83,10 @@ class ECPayStageCheckoutTests(unittest.TestCase):
         self.assertRegex(fields["MerchantTradeNo"], r"^[A-Za-z0-9]{1,20}$")
         self.assertEqual(fields["MerchantTradeNo"], order.provider_order_id)
         self.assertNotEqual(fields["MerchantTradeNo"], self.checkout(verified_order())[0].fields["MerchantTradeNo"])
-        self.assertEqual(fields["MerchantTradeNo"], self.checkout(order)[0].fields["MerchantTradeNo"])
+        with self.assertRaises(HTTPException) as repeat:
+            self.checkout(order)
+        self.assertEqual(repeat.exception.status_code, 409)
+        self.assertEqual(fields["MerchantTradeNo"], order.provider_order_id)
         self.assertEqual(fields["CheckMacValue"], check_mac_value(
             {key: value for key, value in fields.items() if key != "CheckMacValue"}, get_stage_config()
         ))

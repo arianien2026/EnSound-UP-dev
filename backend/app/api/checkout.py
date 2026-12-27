@@ -66,7 +66,11 @@ def create_stage_checkout(
                 if config.environment == PRODUCTION_ENVIRONMENT:
                     require_purchase_scope(authorized_email, order.entitlement_email, order.purchase_key)
                 require_scoped_order(order.entitlement_email, order.purchase_key)
-                trade_no = order.provider_order_id or merchant_trade_no(order)
+                # A returned form may already have reached ECPay, even after a timeout.
+                # Never issue another form for an existing attempt. Preserve callback identity.
+                if order.checkout_started_at is not None or order.provider_order_id is not None:
+                    raise HTTPException(status_code=409, detail="Payment already initiated; check original order")
+                trade_no = merchant_trade_no(order)
                 if order.checkout_started_at is None:
                     order.checkout_started_at = now
                     order.checkout_merchant_id = config.merchant_id
@@ -83,3 +87,27 @@ def create_stage_checkout(
     except (SQLAlchemyError, RuntimeError, ValueError):
         raise HTTPException(status_code=503, detail="Checkout unavailable") from None
     return CheckoutResponse(checkout_url=config.checkout_url, fields=fields)
+
+
+@router.post("/orders/{order_id}/stage-inquiry")
+def stage_inquiry(order_id: UUID, x_ensound_e2e_key: Annotated[str | None, Header()] = None):
+    """One operator-initiated inquiry, no automatic retry or state change."""
+    import hmac
+    from app.dev_e2e import configured_scope
+    from app.services.ecpay_query import query_stage_order
+    try:
+        scope = configured_scope()
+        config = get_payment_config()
+        if (not scope or not scope.purchase_key or config.environment != STAGE_ENVIRONMENT
+                or not hmac.compare_digest((x_ensound_e2e_key or "").encode(), scope.key.encode())):
+            raise HTTPException(status_code=403, detail="Inquiry unavailable")
+        with get_session_factory()() as session:
+            order = session.get(Order, order_id)
+            if order is None:
+                raise HTTPException(status_code=404, detail="Inquiry unavailable")
+            require_scoped_order(order.entitlement_email, order.purchase_key)
+            result = query_stage_order(order, config, datetime.now(timezone.utc))
+        # Provider observations never mutate the order or grant access.
+        return {"result": result}
+    except (SQLAlchemyError, RuntimeError, ValueError):
+        raise HTTPException(status_code=503, detail="Inquiry unavailable") from None

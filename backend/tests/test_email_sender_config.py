@@ -65,3 +65,20 @@ class SenderConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_localized_templates_keep_exact_token_and_no_personal_data_in_subject():
+    from dataclasses import replace
+    from app.services.email_delivery import EmailConfig
+    config = EmailConfig("synthetic","sender@example.com","https://dev.invalid")
+    for send, phrase in [(send_verification_email,"請驗證您的購買信箱"),(send_claim_email,"您的完整版啟用連結"),(send_release_email,"請確認您的裝置移除申請")]:
+        with patch("app.services.email_delivery._deliver") as deliver:
+            send("buyer@example.com","synthetic-proof",config)
+            zh = deliver.call_args.args[0]
+            assert phrase in zh["subject"]
+            assert "#token=synthetic-proof" in zh["text"]
+            assert "buyer@example.com" not in zh["subject"]
+            send("buyer@example.com","synthetic-proof",replace(config,language="en"))
+            en = deliver.call_args.args[0]
+            assert en["subject"].startswith("EnSound UP - ")
+            assert "#token=synthetic-proof" in en["text"]

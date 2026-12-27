@@ -1,4 +1,5 @@
 """Isolated backend payment-to-device regression; no provider, email, or external DB calls."""
+from app.services.email_delivery import EmailConfig as FixtureEmailConfig
 
 import asyncio
 import json
@@ -99,7 +100,7 @@ class PaymentAccessChainTests(unittest.TestCase):
     def claim_and_activate(self):
         with patch("app.api.access.get_session_factory", return_value=self.factory), \
              patch("app.api.access.get_rate_limit_key", return_value=b"isolated-test-key-32-bytes-long-123456"), \
-             patch("app.api.access.get_email_config"):
+             patch("app.api.access.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")):
             tasks = BackgroundTasks()
             reply = request_claim_link(ClaimLinkRequest(email="buyer@example.com"),
                                        self.http_request(), tasks)

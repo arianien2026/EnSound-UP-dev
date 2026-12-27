@@ -1,3 +1,4 @@
+from app.services.email_delivery import EmailConfig as FixtureEmailConfig
 import os
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -113,7 +114,7 @@ class OrderCreationTests(unittest.TestCase):
         Base.metadata.create_all(engine)
         factory = sessionmaker(bind=engine)  # SQLAlchemy's default expire_on_commit=True.
         with patch("app.api.orders.get_session_factory", return_value=factory), patch(
-            "app.api.orders.get_email_config"
+            "app.api.orders.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")
         ), patch("app.api.orders.send_verification_email") as send:
             response = create_order(CreateOrderRequest(email=" Learner@EXAMPLE.COM "))
         self.assertEqual(response.entitlement_email, "Learner@example.com")
@@ -123,7 +124,7 @@ class OrderCreationTests(unittest.TestCase):
     def test_order_is_server_owned_pending_and_expires_in_two_hours(self) -> None:
         session = FakeSession()
         with patch("app.api.orders.get_session_factory", return_value=lambda: session), patch(
-            "app.api.orders.get_email_config"
+            "app.api.orders.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")
         ), patch("app.api.orders.send_verification_email") as send:
             result = create_order(CreateOrderRequest(email=" Learner@EXAMPLE.COM "))
         self.assertTrue(session.committed)
@@ -142,7 +143,7 @@ class OrderCreationTests(unittest.TestCase):
     def test_failed_commit_rolls_back_without_returning_order(self) -> None:
         session = FakeSession(fail_commit=True)
         with patch("app.api.orders.get_session_factory", return_value=lambda: session), patch(
-            "app.api.orders.get_email_config"
+            "app.api.orders.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")
         ), patch("app.api.orders.send_verification_email") as send:
             with self.assertRaises(HTTPException) as caught:
                 create_order(CreateOrderRequest(email="learner@example.com"))
@@ -163,7 +164,7 @@ class OrderCreationTests(unittest.TestCase):
     def test_delivery_failure_leaves_existing_order_unverified(self) -> None:
         session = FakeSession()
         with patch("app.api.orders.get_session_factory", return_value=lambda: session), patch(
-            "app.api.orders.get_email_config"
+            "app.api.orders.get_email_config", return_value=FixtureEmailConfig("synthetic","sender@example.com","https://dev.invalid")
         ), patch("app.api.orders.send_verification_email", side_effect=EmailDeliveryError()):
             with self.assertRaises(HTTPException) as caught:
                 create_order(CreateOrderRequest(email="learner@example.com"))
