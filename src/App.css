@@ -1796,7 +1796,8 @@ footer {
   margin-left: auto;
 }
 
-.header-utility-links a {
+.header-utility-links a,
+.header-utility-links .contact-link {
   min-height: 32px;
   padding: 0 10px;
   border: 1px solid #e1e5f7;
@@ -1811,7 +1812,8 @@ footer {
   text-decoration: none;
 }
 
-.header-utility-links a:hover {
+.header-utility-links a:hover,
+.header-utility-links .contact-link:hover {
   border-color: #6552f3;
   color: #5848d8;
 }
@@ -2312,7 +2314,7 @@ footer {
   padding: 16px 20px; border: 1px solid #e1e7f2; border-radius: 14px;
   background: #fff; color: #243454; text-align: left; line-height: 1.6;
 }
-.support-contact h2 { margin: 0 0 10px; font-size: 1rem; color: #192d59; }
+.support-contact h3 { margin: 0 0 10px; font-size: 1rem; color: #192d59; }
 .support-contact-copy { font-size: .88rem; }
 .support-contact-copy p { margin: 6px 0; }
 .support-contact .support-line-link {
@@ -2326,5 +2328,10 @@ footer {
 .support-contact .support-line-id { margin: 4px 0 10px; color: #53617a; font-size: .78rem; text-align: center; }
 .support-contact .support-email-note { margin: 6px 0 2px; color: #53617a; font-size: .8rem; text-align: center; }
 .support-contact .support-email { display: block; text-align: center; font-size: .85rem; color: #4153a6; overflow-wrap: anywhere; }
-.support-contact-compact { margin-top: 12px; padding: 12px 0 0; border: 0; border-top: 1px solid #e1e7f2; border-radius: 0; }
-.support-contact-details summary { cursor: pointer; font-size: .88rem; font-weight: 700; color: #4153a6; }
+/* Contact content lives exclusively in the existing contact dialog. */
+.legal-modal-body .support-contact { width: 100%; max-width: none; margin: 0; padding: 0; border: 0; }
+.legal-modal-body .support-contact h3 { margin: 0 0 12px; }
+.legal-modal-body .support-contact p { margin: 6px 0; }
+.buyer-contact-entry { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e1e7f2; text-align: center; }
+.buyer-contact-entry .contact-link { border: 0; background: transparent; color: #4153a6; font: inherit; font-size: .9rem; font-weight: 700; cursor: pointer; text-decoration: underline; min-height: 36px; }
+.contact-link:focus-visible { outline: 3px solid #4168be; outline-offset: 2px; }

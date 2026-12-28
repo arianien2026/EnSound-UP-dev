@@ -323,7 +323,7 @@ const [paywallReason, setPaywallReason] = useState<PaywallReason>(null)
   const restoredOrder = buyer.client?.state.orderId
   useEffect(() => { if (restoredOrder && !isFull) setShowProductInfo(true) }, [restoredOrder])
 
-  const [legalPage, setLegalPage] = useState<'terms' | 'refund' | 'privacy' | null>(null)
+  const [legalPage, setLegalPage] = useState<'terms' | 'refund' | 'privacy' | 'contact' | null>(null)
 
   const [freeUsage, setFreeUsage] = useState<FreeUsage>(() => {
     const saved = window.localStorage.getItem(FREE_USAGE_KEY)
@@ -1023,9 +1023,9 @@ function nextChallengeQuestion() {
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="tagline">Lab — test two-vowel contrasts before we build the course.</p>
@@ -1253,7 +1253,9 @@ function nextChallengeQuestion() {
           </div>
           {buyer.client ? <BuyerPanel client={buyer.client} initialPurchase={Boolean(initialResume)} isZh={isZh} onClose={() => setShowProductInfo(false)} /> :
             <p role="status">{t('目前無法連接授權服務，請稍後重試。', 'Access service is unavailable. Please try again later.')}</p>}
-          <SupportContact compact />
+          <div className="buyer-contact-entry">
+            <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>{t('聯絡我們', 'Contact')}</button>
+          </div>
         </section>
       </div>
     )
@@ -1264,6 +1266,7 @@ function nextChallengeQuestion() {
     if (!legalPage) return null
 
     const content = {
+      contact: { title: t('聯絡我們', 'Contact'), body: <SupportContact /> },
       terms: {
         title: t('服務條款', 'Terms of Service'),
         body: isZh ? (
@@ -1354,22 +1357,17 @@ function nextChallengeQuestion() {
     )
   }
 
-  function SupportContact({ compact = false }: { compact?: boolean }) {
+  function SupportContact() {
     const description = <>
       <p>{t('EnSound UP 是一人獨立開發與維護的小作品 🌱', 'EnSound UP is a small project independently developed and maintained by one person 🌱')}</p>
       <p>{t('由於平時仍有正職工作，訊息可能無法即時回覆，還請給我一點時間。', 'I also have a full-time job, so I may not reply immediately. Thank you for your patience.')}</p>
       <p>{t('如果遇到購買或使用上的問題，歡迎透過 LINE 官方帳號聯絡我。', 'If you have questions about purchasing or using EnSound UP, please contact me through our official LINE account.')}</p>
       <p>{t('我看到後會盡快回覆你！✨', 'I will reply as soon as I can after seeing your message! ✨')}</p>
     </>
-    return <section className={'support-contact' + (compact ? ' support-contact-compact' : '')}
+    return <section className="support-contact"
       aria-label={t('客服與問題回報', 'Support and issue reports')}>
-      {compact ? <details className="support-contact-details">
-        <summary>{t('💬 客服與問題回報', '💬 Support and issue reports')}</summary>
-        <div className="support-contact-copy">{description}</div>
-      </details> : <>
-        <h2>{t('💬 客服與問題回報', '💬 Support and issue reports')}</h2>
-        <div className="support-contact-copy">{description}</div>
-      </>}
+      <h3>{t('💬 客服與問題回報', '💬 Support and issue reports')}</h3>
+      <div className="support-contact-copy">{description}</div>
       <a className="support-line-link" href="https://line.me/R/ti/p/@866nvzme" target="_blank" rel="noopener noreferrer">
         {t('UP Tools 官方 LINE 客服', 'UP Tools official LINE support')}
       </a>
@@ -1382,7 +1380,6 @@ function nextChallengeQuestion() {
   function SiteFooter() {
     return (
       <>
-        {screen === 'contrast' && contrastPhase === 'learn' && <SupportContact />}
         <footer className="legal-footer">
           <span>© 2026 UP Tools</span>
           <nav aria-label={t('網站政策', 'Site policies')}>
@@ -1392,7 +1389,7 @@ function nextChallengeQuestion() {
             <span aria-hidden="true">｜</span>
             <button type="button" onClick={() => setLegalPage('privacy')}>{t('隱私權政策', 'Privacy Policy')}</button>
             <span aria-hidden="true">｜</span>
-            <a href="mailto:uptools.support@gmail.com">{t('聯絡我們', 'Contact')}</a>
+            <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>{t('聯絡我們', 'Contact')}</button>
           </nav>
         </footer>
         <LegalModal />
@@ -1600,9 +1597,9 @@ function nextChallengeQuestion() {
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="tagline">{t('選擇兩個想練習的母音。','Choose the two vowel sounds you want to train.')}</p>
@@ -1985,9 +1982,9 @@ if (chooseQuestion >= 5) {
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div><p className="tagline">{t('找出你最需要加強的母音組合。', 'Find which vowel contrasts need more practice.')}</p></div></header>
       <MainNav active="level2" />
@@ -2128,9 +2125,9 @@ if (chooseQuestion >= 5) {
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="tagline">{t('專注聆聽音標的差異。','Hear the vowel, not the consonants.')}</p>
@@ -2473,7 +2470,7 @@ if (chooseQuestion >= 5) {
                 <div className="header-utility-links">
                   <button type="button" className="upgrade-full-button" data-access-state={accessButtonState} onClick={() => setShowProductInfo(true)}>{accessButtonLabel}</button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋', 'Feedback')}</a>
-                  <a href="mailto:uptools.support@gmail.com">{t('聯絡我們', 'Contact')}</a>
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>{t('聯絡我們', 'Contact')}</button>
                 </div>
               </div>
               <p className="tagline">{t('專注聆聽子音的差異。', 'Focus on the difference between consonant sounds.')}</p>
@@ -2663,7 +2660,7 @@ if (chooseQuestion >= 5) {
                     {accessButtonLabel}
                   </button>
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">{t('意見回饋','Feedback')}</a>
-                  <a href="mailto:uptools.support@gmail.com">{t('聯絡我們','Contact')}</a>
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>{t('聯絡我們','Contact')}</button>
                 </div>
               </div>
               <p className="tagline">{t('一個字母，多種發音。', 'One letter. Many sounds.')}</p>
@@ -2752,9 +2749,9 @@ if (chooseQuestion >= 5) {
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
               <p className="tagline">{t('一個字母，多種發音。', 'One letter. Many sounds.')}</p>
@@ -2860,9 +2857,9 @@ if (chooseQuestion >= 5) {
                   <a href="https://forms.gle/saW24XFSynYDiFW59" target="_blank" rel="noreferrer">
                     {t('意見回饋','Feedback')}
                   </a>
-                  <a href="mailto:uptools.support@gmail.com">
+                  <button className="contact-link" type="button" onClick={() => setLegalPage('contact')}>
                     {t('聯絡我們','Contact')}
-                  </a>
+                  </button>
                 </div>
               </div>
             <p className="tagline">{t('點選單字，聽清楚發音。','Tap a word. Hear it clearly.')}</p>
