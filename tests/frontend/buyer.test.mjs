@@ -234,7 +234,9 @@ test('a stale rejection in another tab cannot erase a rotated device credential'
  })
  const checking = stale.revalidate()
  await fixture('state', {advance_claim: 1})
- await claim(client(store))
+ // Advance the browser clock alongside the fixture's server cooldown.
+ const next = new BuyerClient(base,store,localFetch,()=>Date.now()+600001);clients.push(next)
+ await claim(next)
  const rotated = store.getItem(DEVICE_KEY)
  release()
  await checking
@@ -583,4 +585,41 @@ test('buyer home uses independent step labels and explains rechecking without mi
  assert.match(html,/buyer-step-label">1\. 先購買<\/p><button class="buyer-choice buyer-purple"/)
  assert.match(html,/buyer-step-label">2\. 再啟用<\/p><button class="buyer-choice buyer-blue"/)
  assert.match(html,/重新驗證完整版授權/);assert.match(html,/此瀏覽器曾啟用完整版，但目前顯示免費版時使用/)
+})
+
+test('claim reminder is local, generic, persisted and expires without contacting server',async()=>{
+ const shared=storage();let now=Date.now(),posts=0
+ const fetcher=async(url,init)=>{ assert.equal(new URL(url).pathname,'/access/email-links');assert.equal(init.method,'POST');posts++;return Response.json({message:'ok'},{status:202}) }
+ const make=()=>{const c=new BuyerClient(base,shared,fetcher,()=>now);clients.push(c);return c}
+ const a=make();await a.claimEmail(email);assert.equal(posts,1)
+ assert.equal(await a.claimRetryUntil(email),now+600000)
+ const b=make();await b.claimEmail(email);assert.equal(b.state.message,'claim_wait_local');assert.equal(posts,1)
+ assert.equal(await b.claimRetryUntil('other@example.com'),0)
+ const prod=new BuyerClient('https://ensound-up-payment-prod.onrender.com',shared,fetcher,()=>now,undefined,'production');clients.push(prod)
+ assert.equal(await prod.claimRetryUntil(email),0)
+ now+=600000;assert.equal(await b.claimRetryUntil(email),0)
+ await b.claimEmail(email);assert.equal(posts,2)
+})
+
+test('fresh scoped Stage test clears only local dev keys, refuses occupied scope or Production',async()=>{
+ const shared=storage(),invite='e'.repeat(64),now=Date.now(),requests=[]
+ consumeStageInvite({hash:'#stage_test='+invite,pathname:'/EnSound-UP-dev/',search:''},{replaceState(){}},storage(),shared,now)
+ const previous=globalThis.window;globalThis.window={sessionStorage:storage(),localStorage:shared}
+ try{
+  const devKeys=[DEVICE_KEY,'ensound-dev-device-id-v1','ensound-device-limit-v1','ensound-dev-pending-order-v1']
+  for(const key of devKeys){shared.setItem(key,key===devKeys[2]?JSON.stringify({rejected:true}):'old');shared.setItem('production:'+key,'keep')}
+  let scope=null
+  const c=new BuyerClient('https://ensound-up-dev.onrender.com',shared,async(url,init)=>{
+   requests.push([new URL(url).pathname,init.method]);assert.equal(init.headers.Authorization,'Bearer '+invite)
+   return Response.json({status:'ready',order_id:scope})
+  },()=>now);clients.push(c)
+  await c.start();assert.equal(c.canStartFreshStageTest,true)
+  scope=crypto.randomUUID();assert.equal(await c.startFreshStageTest(),false);assert.equal(shared.getItem(DEVICE_KEY),'old')
+  scope=null;await c.checkStageWindow();assert.equal(await c.startFreshStageTest(),true)
+  for(const key of devKeys){assert.equal(shared.getItem(key),null);assert.equal(shared.getItem('production:'+key),'keep')}
+  assert.equal(c.state.full,false);assert.equal(c.state.deviceLimit,null)
+  assert.ok(requests.every(([p,m])=>p==='/stage-test/status'&&m==='GET'))
+  const prod=new BuyerClient('https://ensound-up-payment-prod.onrender.com',shared,async()=>assert.fail('no requests'),()=>now,undefined,'production');clients.push(prod)
+  assert.equal(await prod.startFreshStageTest(),false)
+ }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
 })

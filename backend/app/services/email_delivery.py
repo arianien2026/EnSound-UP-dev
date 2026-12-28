@@ -101,9 +101,9 @@ def send_claim_email(recipient: str, token: str, config: EmailConfig) -> None:
     _deliver({
         "from": config.sender, "to": [recipient],
         "subject": "EnSound UP - Confirm your access request" if english else "【EnSound UP】您的完整版啟用連結",
-        "text": (f"Open this link within 15 minutes in the browser you intend to use: {link}\nIf you did not request this, ignore this message."
+        "text": (f"Activate in the intended regular browser within 15 minutes. If your email app opens a different browser, copy this link and paste it into the intended browser address bar. Each browser uses one slot. Wait at least 10 minutes between access email requests, including for additional devices.\n{link}\nIf you did not request this, ignore this message."
                  if english else
-                 f"請在預計使用完整版的一般瀏覽器內，於 15 分鐘內開啟連結並確認啟用。\n{link}\n若非您本人操作，請忽略此信。"),
+                 f"請在想要啟用的一般瀏覽器內，於 15 分鐘內開啟連結並確認啟用。\n【重要】若電子郵件預設開啟其他瀏覽器，請複製下方連結，貼到想要啟用的瀏覽器網址列。每個瀏覽器環境占一個名額。\n新增第二或第三個瀏覽器時，索取啟用信須與上次申請至少間隔 10 分鐘。\n{link}\n若非您本人操作，請忽略此信。"),
     }, config)
 
 

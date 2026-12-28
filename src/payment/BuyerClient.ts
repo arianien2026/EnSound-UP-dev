@@ -190,6 +190,47 @@ export class BuyerClient {
   private read(key: string) { try { return this.store.getItem(this.storageKey(key)) } catch { return null } }
   private write(key: string, value: string) { this.store.setItem(this.storageKey(key), value) }
   private remove(key: string) { try { this.store.removeItem(this.storageKey(key)) } catch { /* remain FREE */ } }
+  // A local, conservative reminder; the server's shared rate limit remains authoritative.
+  private async claimReminderKey(email: string): Promise<string | null> {
+    const trimmed = email.trim()
+    const split = trimmed.lastIndexOf('@')
+    if (split < 1 || !globalThis.crypto?.subtle) return null
+    try {
+      const normalized = trimmed.slice(0, split + 1) + trimmed.slice(split + 1).toLowerCase()
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized))
+      return 'ensound-claim-reminder-v1:' + this.base + ':' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+    } catch { return null }
+  }
+  async claimRetryUntil(email: string): Promise<number> {
+    const key = await this.claimReminderKey(email)
+    if (!key) return 0
+    const until = Number(this.read(key))
+    return Number.isFinite(until) && until > this.now() && until <= this.now() + 600000 ? until : 0
+  }
+  private async rememberClaimRequest(email: string) {
+    const key = await this.claimReminderKey(email)
+    if (key) { try { this.write(key, String(this.now() + 600000)) } catch { /* reminder only */ } }
+  }
+  get canStartFreshStageTest(): boolean {
+    return this.hostedStage && !!this.stageInvite && this.state.stageWindow === 'ready' &&
+      !this.state.orderId && !this.state.busy && (this.state.full || !!this.state.deviceLimit)
+  }
+  async startFreshStageTest(): Promise<boolean> {
+    if (!this.canStartFreshStageTest) return false
+    this.update({busy:true})
+    try {
+      // Recheck the invitation and empty authoritative scope immediately before clearing local keys.
+      if (!await this.checkStageWindow() || this.state.stageWindow !== 'ready' || this.state.orderId) return false
+      this.deny('free')
+      const localKeys = [DEVICE_KEY, DEVICE_ID_KEY, DEVICE_LIMIT_KEY, ORDER_KEY]
+      for (const key of localKeys) this.store.removeItem(this.storageKey(key))
+      if (localKeys.some(key => this.store.getItem(this.storageKey(key)) !== null)) return false
+      this.update({full:false, deviceManagement:null, deviceLimit:null, message:'free',
+        orderId:null, orderCheck:'idle', orderStatus:'', emailVerified:false, checkoutIssued:null, amount:null})
+      return true
+    } catch { return false }
+    finally { this.update({busy:false}) }
+  }
   dismissDeviceLimit() {
     this.remove(DEVICE_LIMIT_KEY)
     this.update({deviceLimit: null})
@@ -413,7 +454,10 @@ export class BuyerClient {
     this.update({ busy: true })
     try {
       if (this.hostedStage && !await this.checkStageWindow()) { this.update({message:'claim_invite_unavailable'}); return }
-      await this.request('/access/email-links', { email: email.trim() }); this.update({ message: 'claim_sent' })
+      if (await this.claimRetryUntil(email)) { this.update({message:'claim_wait_local'}); return }
+      await this.request('/access/email-links', { email: email.trim() })
+      await this.rememberClaimRequest(email)
+      this.update({ message: 'claim_sent' })
     }
     catch (error) {
       const denied = error instanceof BuyerError && [401,403].includes(error.status)

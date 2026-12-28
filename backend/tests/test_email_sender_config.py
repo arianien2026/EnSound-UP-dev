@@ -82,3 +82,16 @@ def test_localized_templates_keep_exact_token_and_no_personal_data_in_subject():
             en = deliver.call_args.args[0]
             assert en["subject"].startswith("EnSound UP - ")
             assert "#token=synthetic-proof" in en["text"]
+
+
+def test_claim_email_explains_browser_and_retry_interval():
+    from dataclasses import replace
+    from app.services.email_delivery import EmailConfig
+    config = EmailConfig("synthetic","sender@example.com","https://dev.invalid")
+    with patch("app.services.email_delivery._deliver") as deliver:
+        send_claim_email("buyer@example.com","synthetic-proof",config)
+        zh = deliver.call_args.args[0]["text"]
+        assert "10 分鐘" in zh and "15 分鐘" in zh and "複製" in zh
+        send_claim_email("buyer@example.com","synthetic-proof",replace(config,language="en"))
+        en = deliver.call_args.args[0]["text"].lower()
+        assert "10 minutes" in en and "15 minutes" in en and "copy" in en
