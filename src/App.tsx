@@ -1253,10 +1253,7 @@ function nextChallengeQuestion() {
           </div>
           {buyer.client ? <BuyerPanel client={buyer.client} initialPurchase={Boolean(initialResume)} isZh={isZh} onClose={() => setShowProductInfo(false)} /> :
             <p role="status">{t('目前無法連接授權服務，請稍後重試。', 'Access service is unavailable. Please try again later.')}</p>}
-          <p style={{ margin: 0, fontSize: '0.92rem' }}>
-            {t('客服：', 'Support: ')}
-            <a href="mailto:uptools.support@gmail.com">uptools.support@gmail.com</a>
-          </p>
+          <SupportContact compact />
         </section>
       </div>
     )
@@ -1357,9 +1354,35 @@ function nextChallengeQuestion() {
     )
   }
 
+  function SupportContact({ compact = false }: { compact?: boolean }) {
+    const description = <>
+      <p>{t('EnSound UP 是一人獨立開發與維護的小作品 🌱', 'EnSound UP is a small project independently developed and maintained by one person 🌱')}</p>
+      <p>{t('由於平時仍有正職工作，訊息可能無法即時回覆，還請給我一點時間。', 'I also have a full-time job, so I may not reply immediately. Thank you for your patience.')}</p>
+      <p>{t('如果遇到購買或使用上的問題，歡迎透過 LINE 官方帳號聯絡我。', 'If you have questions about purchasing or using EnSound UP, please contact me through our official LINE account.')}</p>
+      <p>{t('我看到後會盡快回覆你！✨', 'I will reply as soon as I can after seeing your message! ✨')}</p>
+    </>
+    return <section className={'support-contact' + (compact ? ' support-contact-compact' : '')}
+      aria-label={t('客服與問題回報', 'Support and issue reports')}>
+      {compact ? <details className="support-contact-details">
+        <summary>{t('💬 客服與問題回報', '💬 Support and issue reports')}</summary>
+        <div className="support-contact-copy">{description}</div>
+      </details> : <>
+        <h2>{t('💬 客服與問題回報', '💬 Support and issue reports')}</h2>
+        <div className="support-contact-copy">{description}</div>
+      </>}
+      <a className="support-line-link" href="https://line.me/R/ti/p/@866nvzme" target="_blank" rel="noopener noreferrer">
+        {t('UP Tools 官方 LINE 客服', 'UP Tools official LINE support')}
+      </a>
+      <p className="support-line-id">LINE ID：@866nvzme</p>
+      <p className="support-email-note">{t('退款申請及交易相關問題，請透過 Email 聯繫。', 'For refund requests and transaction issues, please contact us by email.')}</p>
+      <a className="support-email" href="mailto:uptools.support@gmail.com">uptools.support@gmail.com</a>
+    </section>
+  }
+
   function SiteFooter() {
     return (
       <>
+        {screen === 'contrast' && contrastPhase === 'learn' && <SupportContact />}
         <footer className="legal-footer">
           <span>© 2026 UP Tools</span>
           <nav aria-label={t('網站政策', 'Site policies')}>

@@ -2304,3 +2304,27 @@ footer {
 .buyer-panel[data-buyer-view] .buyer-step-label { font-size: .88rem; font-weight: 600; color: #4f5e78; margin: 12px 0 4px; }
 .buyer-panel .buyer-step-label + .buyer-choice { margin-top: 0; }
 .buyer-panel[data-buyer-view] .buyer-recheck-help { font-size: .82rem; text-align: center; color: #53617a; margin: -4px 0 10px; }
+
+
+/* Launch-3H-R9-R2: human support note and direct LINE link; no purchase logic. */
+.support-contact {
+  box-sizing: border-box; width: 100%; max-width: 620px; margin: 24px auto 0;
+  padding: 16px 20px; border: 1px solid #e1e7f2; border-radius: 14px;
+  background: #fff; color: #243454; text-align: left; line-height: 1.6;
+}
+.support-contact h2 { margin: 0 0 10px; font-size: 1rem; color: #192d59; }
+.support-contact-copy { font-size: .88rem; }
+.support-contact-copy p { margin: 6px 0; }
+.support-contact .support-line-link {
+  display: flex; align-items: center; justify-content: center; min-height: 44px;
+  box-sizing: border-box; width: 100%; margin-top: 12px; padding: 10px 12px;
+  border-radius: 10px; background: #06c755; color: #113a24;
+  font-weight: 700; text-decoration: none; text-align: center;
+}
+.support-contact .support-line-link:hover { background: #08b94f; }
+.support-contact a:focus-visible, .support-contact summary:focus-visible { outline: 3px solid #4168be; outline-offset: 3px; }
+.support-contact .support-line-id { margin: 4px 0 10px; color: #53617a; font-size: .78rem; text-align: center; }
+.support-contact .support-email-note { margin: 6px 0 2px; color: #53617a; font-size: .8rem; text-align: center; }
+.support-contact .support-email { display: block; text-align: center; font-size: .85rem; color: #4153a6; overflow-wrap: anywhere; }
+.support-contact-compact { margin-top: 12px; padding: 12px 0 0; border: 0; border-top: 1px solid #e1e7f2; border-radius: 0; }
+.support-contact-details summary { cursor: pointer; font-size: .88rem; font-weight: 700; color: #4153a6; }
