@@ -63,9 +63,22 @@ export function BuyerPanel({ client, isZh = true, onClose, initialPurchase = fal
     (client.state.orderId || initialPurchase) ? 'purchase' : 'home')
   const [quote, setQuote] = useState<PriceQuote | null>(null)
   const quoteSequence = useRef(0)
-  const refreshQuote = () => {
+  const quoteInFlight = useRef(false)
+  const quoteFailures = useRef(0)
+  const [quoteFailed, setQuoteFailed] = useState(false)
+  const refreshQuote = (manual = false) => {
+    if (manual) quoteFailures.current = 0
+    if (quoteInFlight.current || quoteFailures.current >= 2) return
     const sequence = ++quoteSequence.current
-    void client.priceQuote().then(q => { if (sequence === quoteSequence.current) setQuote(q) })
+    quoteInFlight.current = true
+    setQuoteFailed(false)
+    void client.priceQuote().then(q => {
+      if (sequence !== quoteSequence.current) return
+      quoteInFlight.current = false
+      quoteFailures.current = q ? 0 : quoteFailures.current + 1
+      setQuote(q)
+      setQuoteFailed(!q)
+    })
   }
   const [checkoutError, setCheckoutError] = useState(false)
   const [email, setEmail] = useState('')
@@ -111,12 +124,17 @@ export function BuyerPanel({ client, isZh = true, onClose, initialPurchase = fal
     document.addEventListener('visibilitychange', refresh)
     return () => { clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh) }
   }, [client, state.orderId, current, state.full, stageBlocked, state.orderCheck === 'denied'])
+  // Warm the service once when the service menu opens. Purchase-only polling
+  // stops when hidden or after two failed attempts; it is not a keep-alive job.
+  const warmQuote = !checking && !stageBlocked && !state.full && current === 'home' && !state.orderId
   useEffect(() => {
-    if (!showQuote) return
-    refreshQuote()
-    const timer = setInterval(refreshQuote, 30000)
-    return () => { ++quoteSequence.current; clearInterval(timer) }
-  }, [client, showQuote])
+    if (!showQuote && !warmQuote) return
+    if (document.visibilityState !== 'hidden') refreshQuote()
+    const timer = showQuote ? setInterval(() => {
+      if (document.visibilityState === 'visible') refreshQuote()
+    }, 30000) : undefined
+    return () => { ++quoteSequence.current; quoteInFlight.current = false; clearInterval(timer) }
+  }, [client, showQuote, warmQuote])
   const navigate = (next: View) => {
     setCheckoutError(false); setReleaseOpen(false); setLastAction(null); setView(next)
   }
@@ -207,7 +225,12 @@ export function BuyerPanel({ client, isZh = true, onClose, initialPurchase = fal
               <p>{t('🎁 前 10 名限定 NT$88 · 目前可預約','🎁 First 10 slots NT$88 · Available')} {quote.first10_remaining}/10</p>
               <details className="buyer-details"><summary>{t('優惠名額規則','Offer slot rules')}</summary><p>{t('有效訂單保留名額；未取得付款表單的逾期訂單會釋出。已發出付款表單或已付款的名額不再釋出。','Valid orders reserve slots. Expired orders without issued payment forms release them; issued forms and paid orders do not.')}</p></details>
             </>}
-          </> : status('正在取得價格或暫時無法取得報價。','Loading price or quote unavailable.')}
+          </> : <div aria-live="polite">
+            {quoteFailed ? <>
+              {status('暫時無法取得價格。你的 Email 已保留，請重新取得價格，不用重新填寫。','Price temporarily unavailable. Your email entries are preserved; retry without re-entering them.','warning')}
+              <button type="button" className="buyer-secondary" onClick={()=>refreshQuote(true)}>{t('重新取得價格','Retry price')}</button>
+            </> : status('⏳ 系統正在準備服務，首次載入可能需要 1～2 分鐘。請稍候，無須重新整理。','⏳ Preparing the service. The first load may take 1–2 minutes. Please wait; no refresh needed.')}
+          </div>}
           <p>{t('價格可能變動，付款前請確認實際訂單金額。','Prices may change. Confirm your order total before paying.')}</p>
         </div>}
         {stageBlocked && <div role="alert" className={state.stageWindow === 'denied' ? 'buyer-status buyer-status-error' : 'buyer-status buyer-status-warning'}>
@@ -224,10 +247,10 @@ export function BuyerPanel({ client, isZh = true, onClose, initialPurchase = fal
           {emailField(t('購買信箱','Purchase email'))}
           <label>{t('再次確認 Email','Confirm email')}<input type="email" autoComplete="off" value={confirmation} onChange={e=>setConfirmation(e.target.value)} /></label>
           {confirmation && email.trim() !== confirmation.trim() && status('兩次信箱不一致，請重新確認。','Email addresses do not match.','error') }
-          <button className="buyer-primary buyer-purple" type="button" disabled={stageBlocked || state.busy || !quote || !email.trim() || email.trim() !== confirmation.trim()} onClick={()=>{setLastAction('purchase');setCheckoutError(false);void client.createOrder(email,confirmation).then(refreshQuote)}}>{state.busy && lastAction === 'purchase' ? t('正在處理訂單與驗證信…','Preparing order and verification email…') : t('建立訂單並寄驗證信','Create order and send verification email')}</button>
+          <button className="buyer-primary buyer-purple" type="button" disabled={stageBlocked || state.busy || !quote || !email.trim() || email.trim() !== confirmation.trim()} onClick={()=>{setLastAction('purchase');setCheckoutError(false);void client.createOrder(email,confirmation).then(()=>refreshQuote())}}>{state.busy && lastAction === 'purchase' ? t('正在處理訂單與驗證信…','Preparing order and verification email…') : t('建立訂單並寄驗證信','Create order and send verification email')}</button>
           {state.busy && lastAction === 'purchase' && status('請稍候，無須再次點擊。','Please wait. No need to click again.','warning')}
           {!state.busy && stageBlocked && <p className="buyer-note">{t('測試資格未確認，暫不能建立訂單。','Test invitation must be verified before creating an order.')}</p>}
-          {!state.busy && !stageBlocked && !quote && <p className="buyer-note">{t('正在確認價格，取得報價後即可操作。','Checking price; the button will be available when the quote is ready.')}</p>}
+          {!state.busy && !stageBlocked && !quote && <p className="buyer-note">{quoteFailed ? t('取得價格後即可建立訂單，不需重新輸入 Email。','You can create an order once pricing is available; no need to re-enter email.') : t('取得價格後，按鈕會自動啟用。','The button will automatically enable when pricing is available.')}</p>}
         </> : <>
           <p className="buyer-note">{t('繼續既有訂單','Continuing existing order')} · {state.orderId?.slice(0,8)}</p>
           {state.amount !== null && <p className="buyer-order-total">{t('訂單金額','Order total')}: <strong>NT${state.amount}</strong></p>}

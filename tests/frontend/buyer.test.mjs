@@ -623,3 +623,23 @@ test('fresh scoped Stage test clears only local dev keys, refuses occupied scope
   assert.equal(await prod.startFreshStageTest(),false)
  }finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous}
 })
+
+test('cold price quote is single-flight, GET-only, and permits retry after failure',async()=>{
+ let count=0, finish
+ const c=client(storage(),(url,init)=>{
+  assert.equal(new URL(url).pathname,'/pricing')
+  assert.equal(init.method,'GET')
+  assert.equal(init.body,undefined)
+  count++
+  return new Promise(resolve=>{finish=resolve})
+ })
+ const first=c.priceQuote(), second=c.priceQuote()
+ assert.equal(first,second)
+ assert.equal(count,1)
+ finish(new Response('unavailable',{status:503}))
+ assert.equal(await first,null)
+ const retry=c.priceQuote()
+ assert.equal(count,2)
+ finish(new Response(JSON.stringify({amount:199,currency:'TWD',first10_remaining:null,ends_at:null}),{status:200}))
+ assert.equal((await retry).amount,199)
+})

@@ -126,6 +126,7 @@ export class BuyerClient {
   private hostedStage = false
   private language = "zh-Hant"
   private orderRefresh = 0
+  private quotePending: Promise<PriceQuote | null> | null = null
   private resumeOrder: string | null = null
   setLanguage(isZh: boolean) { this.language = isZh ? "zh-Hant" : "en" }
   private expiryTimer: ReturnType<typeof setTimeout> | undefined
@@ -235,14 +236,14 @@ export class BuyerClient {
     this.remove(DEVICE_LIMIT_KEY)
     this.update({deviceLimit: null})
   }
-  private async request(path: string, body?: unknown, headers?: Record<string, string>) {
+  private async request(path: string, body?: unknown, headers?: Record<string, string>, timeoutMs = 10000) {
     // Native browser fetch must receive Window, not the BuyerClient instance.
     const response = await this.fetcher.call(globalThis, this.base + path, { method: body === undefined ? 'GET' : 'POST',
       cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
       headers: { 'Accept-Language': this.language, ...(this.stageInvite && ['/stage-test/status', '/orders', '/access/email-links', '/access/device-release/email-links'].includes(path) ?
         { Authorization: 'Bearer ' + this.stageInvite } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(10000) })
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(timeoutMs) })
     if (!response.ok) {
       let capacity = null
       if (path === '/access/devices' && response.status === 409) {
@@ -362,9 +363,14 @@ export class BuyerClient {
       this.update({ full: false, deviceManagement: null, message: error instanceof BuyerError && [401, 403].includes(error.status) ? 'denied' : 'unavailable' })
     }
   }
-  async priceQuote(): Promise<PriceQuote | null> {
+  priceQuote(): Promise<PriceQuote | null> {
+    if (this.quotePending) return this.quotePending
+    this.quotePending = this.fetchPriceQuote().finally(() => { this.quotePending = null })
+    return this.quotePending
+  }
+  private async fetchPriceQuote(): Promise<PriceQuote | null> {
     try {
-      const q = await this.request('/pricing')
+      const q = await this.request('/pricing', undefined, undefined, 75000)
       const count = q.first10_remaining
       if (![88, 99, 199].includes(q.amount) || q.currency !== 'TWD' ||
           !(count === null || (Number.isInteger(count) && count >= 0 && count <= 10)) ||
